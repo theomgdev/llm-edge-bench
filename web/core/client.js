@@ -43,14 +43,26 @@ export class LLMClient {
     return c;
   }
 
-  async listModels() {
+  async listModels(signal) {
     const { url, headers, body } = this.#prepare('/models', null);
-    const res = await fetch(url, { method: body ? 'POST' : 'GET', headers, body: body || undefined });
-    const text = await res.text();
+    const controller = new AbortController();
+    const abort = () => controller.abort();
+    signal?.throwIfAborted();
+    signal?.addEventListener('abort', abort);
+    const timer = setTimeout(abort, this.timeoutMs);
+    let res, text;
+    try {
+      res = await fetch(url, { method: body ? 'POST' : 'GET', headers, body: body || undefined, signal: controller.signal });
+      text = await res.text();
+    } finally {
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', abort);
+    }
     if (!res.ok) throw new LLMError(`Failed to list models (${res.status})`, { status: res.status, body: text });
     const data = JSON.parse(text);
-    const arr = data.data || data.models || [];
-    return arr.map((m) => (typeof m === 'string' ? m : m.id || m.name)).filter(Boolean);
+    const arr = Array.isArray(data) ? data : data?.data || data?.models;
+    if (!Array.isArray(arr)) throw new LLMError('Expected a model list. Check the base URL.');
+    return [...new Set(arr.map(m => typeof m === 'string' ? m : m?.id || m?.name).filter(m => typeof m === 'string' && m.trim()).map(m => m.trim()))];
   }
 
   /**
@@ -58,20 +70,23 @@ export class LLMClient {
    * @param {object} [override] per-call parameter overrides
    * @returns {Promise<{text:string, reasoning:string, raw:object, usage:object, latencyMs:number, finishReason:string, model:string}>}
    */
-  async chat(messages, override = {}) {
+  async chat(messages, override = {}, signal) {
     const payload = {
-      model: override.model || this.model,
-      messages,
       ...this.params,
       ...stripUndefined(override),
+      model: override.model || this.model,
+      messages,
     };
     delete payload.systemPrompt;
     if (payload.stream) delete payload.stream;
 
+    const started = Date.now();
     let lastErr;
     for (let attempt = 0; attempt <= this.retries; attempt++) {
-      const started = Date.now();
+      signal?.throwIfAborted();
       const ctrl = new AbortController();
+      const abort = () => ctrl.abort();
+      signal?.addEventListener('abort', abort);
       const timer = setTimeout(() => ctrl.abort(), this.timeoutMs);
       try {
         const { url, headers, body } = this.#prepare('/chat/completions', payload);
@@ -81,33 +96,35 @@ export class LLMClient {
         if (!res.ok) {
           const retryable = res.status === 429 || res.status >= 500;
           const err = new LLMError(`API error ${res.status}: ${truncate(text, 400)}`, { status: res.status, body: text });
-          if (retryable && attempt < this.retries) { lastErr = err; await sleep(backoff(attempt)); continue; }
-          this.usage.errors++;
+          if (retryable && attempt < this.retries) { lastErr = err; await sleep(backoff(attempt), signal); continue; }
           throw err;
         }
         let data;
         try { data = JSON.parse(text); } catch {
-          this.usage.errors++;
           throw new LLMError(`Non-JSON response: ${truncate(text, 300)}`, { status: res.status, body: text });
         }
-        const choice = data.choices?.[0] || {};
+        const choice = data?.choices?.[0];
+        if (!choice?.message || choice.message.content == null) throw new LLMError('No answer in model response. Check the model and endpoint.');
         const msg = choice.message || {};
         let out = msg.content ?? '';
         if (Array.isArray(out)) out = out.map((p) => p.text || p.content || '').join('');
         const reasoning = msg.reasoning_content || msg.reasoning || '';
         const u = data.usage || {};
+        const promptTokens = Number(u.prompt_tokens) || 0;
+        const completionTokens = Number(u.completion_tokens) || 0;
+        const totalTokens = Number(u.total_tokens) || promptTokens + completionTokens;
         this.usage.requests++;
-        this.usage.promptTokens += u.prompt_tokens || 0;
-        this.usage.completionTokens += u.completion_tokens || 0;
-        this.usage.totalTokens += u.total_tokens || 0;
+        this.usage.promptTokens += promptTokens;
+        this.usage.completionTokens += completionTokens;
+        this.usage.totalTokens += totalTokens;
         return {
           text: String(out),
           reasoning: String(reasoning || ''),
           raw: data,
           usage: {
-            promptTokens: u.prompt_tokens || 0,
-            completionTokens: u.completion_tokens || 0,
-            totalTokens: u.total_tokens || 0,
+            promptTokens,
+            completionTokens,
+            totalTokens,
           },
           finishReason: choice.finish_reason || '',
           latencyMs: Date.now() - started,
@@ -115,16 +132,20 @@ export class LLMClient {
         };
       } catch (err) {
         clearTimeout(timer);
+        signal?.throwIfAborted();
         const aborted = err.name === 'AbortError';
         const netErr = aborted || err instanceof TypeError;
         if (netErr && attempt < this.retries) {
           lastErr = aborted ? new LLMError(`Request timed out (${this.timeoutMs}ms)`, { cause: err }) : new LLMError(err.message, { cause: err });
-          await sleep(backoff(attempt));
+          await sleep(backoff(attempt), signal);
           continue;
         }
         this.usage.errors++;
         if (err instanceof LLMError) throw err;
         throw new LLMError(aborted ? `Request timed out (${this.timeoutMs}ms)` : `Network error: ${err.message}`, { cause: err });
+      } finally {
+        clearTimeout(timer);
+        signal?.removeEventListener('abort', abort);
       }
     }
     throw lastErr || new LLMError('Request failed');
@@ -156,7 +177,14 @@ function stripUndefined(o) {
   for (const [k, v] of Object.entries(o || {})) if (v !== undefined && v !== null && v !== '') out[k] = v;
   return out;
 }
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+function sleep(ms, signal) {
+  return new Promise((resolve, reject) => {
+    signal?.throwIfAborted();
+    const abort = () => { clearTimeout(timer); reject(signal.reason); };
+    const timer = setTimeout(() => { signal?.removeEventListener('abort', abort); resolve(); }, ms);
+    signal?.addEventListener('abort', abort, { once: true });
+  });
+}
 const backoff = (n) => Math.min(8000, 500 * 2 ** n) + Math.random() * 250;
 const truncate = (s, n) => (s && s.length > n ? s.slice(0, n) + '…' : s || '');
 

@@ -13,6 +13,8 @@
 import { describeCondition } from '../core/matchers.js';
 import { nodeLabel } from '../core/engine.js';
 
+import { $, esc, icon, glyph, kind } from './ui.js';
+
 export class GraphView {
   /**
    * @param {object} opts
@@ -50,14 +52,60 @@ export class GraphView {
     this.panStart = { x: 0, y: 0 };
 
     this.draggingNode = null; // { id, startX, startY, origX, origY }
-    this.draftConn = null;    // { fromNodeId, startX, startY }
+    this.draftConn = null; // { fromNodeId, startX, startY }
 
     this.nodeEls = new Map(); // id -> HTMLElement
 
+    const narrow = matchMedia('(max-width:720px)');
+    const mode = () => {
+      $('switchView').hidden = !narrow.matches;
+      this.setOutline(narrow.matches);
+    };
+    narrow.addEventListener('change', mode);
+    $('switchView').onclick = () => this.setOutline(!this.outline);
+    mode();
     this.#initEvents();
   }
 
+  setOutline(enabled) {
+    this.outline = enabled;
+    this.opts.container.classList.toggle('list-mode', enabled);
+    $('outline').hidden = !enabled;
+    $('switchView').innerHTML = enabled ? icon('layout') + 'Graph' : icon('batch') + 'List';
+    if (this.flow) {
+      this.render();
+      if (!enabled) this.fitView();
+    }
+  }
+
+  #renderOutline() {
+    const list = $('outline');
+    const scroll = list.scrollTop;
+    list.replaceChildren();
+    if (!this.outline) return;
+    for (const node of Object.values(this.flow.nodes)) {
+      const card = document.createElement('article');
+      card.className = 'outline-card';
+      card.dataset.nodeId = node.id;
+      const heading = document.createElement('button');
+      heading.innerHTML = `${glyph(node)}<strong>${esc(nodeLabel(node))}</strong>
+        ${this.flow.startId === node.id ? '<small>Start</small>' : ''}
+        ${icon('right')}<p>${esc(node.type === 'end' ? (node.outcome || 'End') + ' · ' + node.score + ' pts' : node.type === 'code' ? node.code : node.prompt)}</p>`;
+      heading.onclick = () => this.selectNode(node.id);
+      card.append(heading);
+      for (const edge of node.edges) {
+        const btn = document.createElement('button');
+        btn.innerHTML = `<small>${esc(edge.label || describeCondition(edge.condition))}</small> → ${esc(nodeLabel(this.flow.nodes[edge.to]))}`;
+        btn.onclick = () => this.selectEdge(edge.id, node.id);
+        card.append(btn);
+      }
+      list.append(card);
+    }
+    list.scrollTop = scroll;
+  }
+
   setFlow(flow) {
+    this.cancelDrag();
     this.flow = flow;
     this.selectedNodeId = null;
     this.selectedEdge = null;
@@ -71,6 +119,7 @@ export class GraphView {
     this.#renderNodes();
     this.#renderEdges();
     this.#updateHud();
+    this.#renderOutline();
   }
 
   selectNode(id) {
@@ -102,6 +151,7 @@ export class GraphView {
   setActiveRunState(nodeId, edgeId) {
     this.activeNodeId = nodeId;
     this.activeEdgeId = edgeId;
+    for (const el of $('outline').children) el.classList.toggle('is-active', el.dataset.nodeId === nodeId);
     for (const [nid, el] of this.nodeEls.entries()) {
       el.classList.toggle('is-active', nid === nodeId);
     }
@@ -116,11 +166,12 @@ export class GraphView {
 
     if (!this.flow) return;
     const nodes = Object.values(this.flow.nodes || {});
-    this.opts.emptyHint.style.display = nodes.length ? 'none' : 'block';
+    this.opts.emptyHint.hidden = !!nodes.length;
 
     for (const node of nodes) {
       const el = document.createElement('div');
-      const nodeTypeClass = node.type === 'end' ? 'node-end' : node.type === 'code' ? 'node-code' : 'node-prompt';
+      const nodeTypeClass =
+        node.type === 'end' ? 'node-end' : node.type === 'code' ? 'node-code' : 'node-prompt';
       el.className = `bench-node ${nodeTypeClass}`;
       if (node.id === this.flow.startId) el.classList.add('start-node');
       if (node.id === this.selectedNodeId) el.classList.add('selected');
@@ -132,58 +183,55 @@ export class GraphView {
       el.style.top = `${y}px`;
       el.dataset.nodeId = node.id;
 
-      // Badges
-      let badgeHtml = '';
-      if (node.type === 'end') {
-        const cls = node.outcome === 'pass' ? 'badge-pass' : 'badge-fail';
-        badgeHtml = `<span class="badge ${cls}">${(node.outcome || 'END').toUpperCase()}</span>`;
-      } else if (node.type === 'code') {
-        badgeHtml = `<span class="badge badge-code">&lt;/&gt; SCRIPT</span>`;
-      } else if (node.maxAttempts) {
-        badgeHtml = `<span class="badge badge-attempts">${node.maxAttempts}x</span>`;
-      }
-
-      const bodyText = node.type === 'code'
-        ? (node.code || 'return "OK";')
-        : (node.prompt || (node.type === 'end' ? 'Terminal state' : 'No prompt set.'));
-
+      el.tabIndex = 0;
+      el.setAttribute('role', 'button');
+      el.classList.add(kind(node));
+      const end = node.type === 'end';
+      const title = nodeLabel(node);
+      const body = node.type === 'code' ? node.code : node.prompt;
+      const attempts = node.maxAttempts ?? (node.type === 'code' ? 1 : this.flow.settings.defaultMaxAttempts);
+      const points = Number(node.score) || 0;
+      el.setAttribute('aria-label', [node.type, title, node.outcome, body].filter(Boolean).join(', '));
+      el.title = [title, body].filter(Boolean).join('\n');
       el.innerHTML = `
+        ${node.id === this.flow.startId ? `<span class="start-tag">${icon('run')}Start</span>` : ''}
         <div class="node-header">
-          <span class="node-tag">${node.type === 'end' ? 'Outcome' : node.type === 'code' ? 'Code Script' : 'Prompt'}</span>
-          <div class="node-badges">${badgeHtml}</div>
+          ${glyph(node)}
+          <span>${end ? esc(node.outcome || 'Outcome') : node.type}</span>
+          ${end ? '' : `<span class="attempts" title="Maximum attempts">${icon('retry')}${esc(attempts)}×</span>`}
         </div>
-        <div class="node-title">${escapeHtml(nodeLabel(node))}</div>
-        <div class="node-body ${node.type === 'code' ? 'code-snippet' : ''}">${escapeHtml(bodyText)}</div>
-        <div class="node-footer">
-          <span>${(node.edges || []).length} branches</span>
-          <span>${node.score ? (node.score > 0 ? `+${node.score}` : node.score) + ' pts' : ''}</span>
-        </div>
-        <div class="port port-in" data-port="in" title="Incoming connection"></div>
-        ${node.type !== 'end' ? '<div class="port port-out" data-port="out" title="Drag to connect"></div>' : ''}
+        <div class="node-title">${esc(title)}</div>
+        ${
+          end
+            ? `<div class="node-score">${points > 0 ? '+' : ''}${points} pts${body ? ' · ' + esc(body) : ''}</div>`
+            : `<div class="node-body">${esc(body || (node.type === 'prompt' ? 'No prompt yet' : 'No code yet'))}</div>`
+        }
+        <div class="port port-in" data-port="in"></div>
+        ${end ? '' : '<div class="port port-out" data-port="out" title="Drag to connect"></div>'}
       `;
-
-      // Node selection & drag
-      el.addEventListener('mousedown', (e) => {
-        if (e.target.dataset.port === 'out') return; // port takes over
+      el.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          this.selectNode(node.id);
+        }
+      });
+      el.addEventListener('pointerdown', (e) => {
+        if (e.button !== 0 || !e.isPrimary || e.target.dataset.port === 'out') return;
         e.stopPropagation();
         this.draggingNode = {
           id: node.id,
           startX: e.clientX,
           startY: e.clientY,
-          origX: node.ui?.x ?? 0,
-          origY: node.ui?.y ?? 0,
+          origX: x,
+          origY: y,
         };
-        try {
-          this.selectNode(node.id);
-        } catch (err) {
-          console.error('Error in selectNode:', err);
-        }
       });
 
       // Port dragging (create edge)
       const outPort = el.querySelector('.port-out');
       if (outPort) {
-        outPort.addEventListener('mousedown', (e) => {
+        outPort.addEventListener('pointerdown', (e) => {
+          if (e.button !== 0 || !e.isPrimary || this.locked) return;
           e.stopPropagation();
           const p = this.#getPortPos(node.id, 'out');
           this.draftConn = { fromNodeId: node.id, startX: p.x, startY: p.y };
@@ -203,15 +251,20 @@ export class GraphView {
     if (!this.flow) return;
 
     for (const node of Object.values(this.flow.nodes || {})) {
+      const lanes = new Map();
       for (const edge of node.edges || []) {
         if (!edge.to || !this.flow.nodes[edge.to]) continue;
-        const g = this.#createEdgeGroup(node.id, edge);
-        layer.appendChild(g);
+        const lane = lanes.get(edge.to) || 0;
+        lanes.set(edge.to, lane + 1);
+        const g = this.#createEdgeGroup(node.id, edge, lane);
+        if (g.classList.contains('loop')) layer.prepend(g);
+        else layer.appendChild(g);
       }
     }
+    this.#updateEdgeStyles();
   }
 
-  #createEdgeGroup(fromNodeId, edge) {
+  #createEdgeGroup(fromNodeId, edge, lane) {
     const g = document.createElementNS('http://www.w3.org/2000/svg', 'g');
     g.dataset.edgeId = edge.id;
     g.dataset.fromNode = fromNodeId;
@@ -223,20 +276,31 @@ export class GraphView {
 
     const p1 = this.#getPortPos(fromNodeId, 'out');
     const p2 = this.#getPortPos(edge.to, 'in');
-    const d = this.#calcBezier(p1, p2);
+    p2.x -= 6;
+    const { d, mid, loop } = this.#route(p1, p2, lane);
     path.setAttribute('d', d);
-
-    path.addEventListener('click', (e) => {
-      e.stopPropagation();
-      this.selectEdge(edge.id, fromNodeId);
+    const target = this.flow.nodes[edge.to];
+    g.classList.add(loop ? 'loop' : kind(target));
+    const hit = path.cloneNode();
+    hit.setAttribute('class', 'hit');
+    hit.removeAttribute('marker-end');
+    g.append(hit, path);
+    g.addEventListener('click', () => this.selectEdge(edge.id, fromNodeId));
+    g.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        this.selectEdge(edge.id, fromNodeId);
+      }
     });
-
-    g.appendChild(path);
-
-    // Midpoint label — sits ABOVE the curve so it never collides with port sockets
-    const mid = this.#calcMidpoint(p1, p2);
+    g.setAttribute('role', 'button');
+    g.setAttribute('tabindex', '0');
+    g.setAttribute(
+      'aria-label',
+      `${nodeLabel(this.flow.nodes[fromNodeId])} to ${nodeLabel(target)} · ${edge.label || describeCondition(edge.condition)}`,
+    );
     const rawLabel = edge.label || describeCondition(edge.condition);
-    const labelText = rawLabel.length > 24 ? `${rawLabel.slice(0, 23)}…` : rawLabel;
+    const limit = loop ? 26 : Math.max(5, Math.min(24, Math.floor((p2.x - p1.x - 38) / 7.2)));
+    const labelText = rawLabel.length > limit ? rawLabel.slice(0, limit - 1) + '…' : rawLabel;
     if (labelText) {
       const lg = document.createElementNS('http://www.w3.org/2000/svg', 'g');
       lg.classList.add('edge-label-group');
@@ -256,22 +320,13 @@ export class GraphView {
 
       lg.appendChild(bg);
       lg.appendChild(txt);
-      lg.addEventListener('click', (e) => {
-        e.stopPropagation();
-        this.selectEdge(edge.id, fromNodeId);
-      });
       g.appendChild(lg);
-
-      // Size label background after text layout
-      requestAnimationFrame(() => {
-        try {
-          const bbox = txt.getBBox();
-          bg.setAttribute('x', bbox.x - 6);
-          bg.setAttribute('y', bbox.y - 3);
-          bg.setAttribute('width', bbox.width + 12);
-          bg.setAttribute('height', bbox.height + 6);
-        } catch { /* SVG may be detached */ }
-      });
+      const w = Math.max(44, Math.ceil(labelText.length * 7.2 + 20));
+      bg.setAttribute('x', mid.x - w / 2);
+      bg.setAttribute('y', mid.y - 13);
+      bg.setAttribute('rx', 8);
+      bg.setAttribute('width', w);
+      bg.setAttribute('height', 26);
     }
 
     return g;
@@ -283,11 +338,12 @@ export class GraphView {
       const eid = g.dataset.edgeId;
       const isSel = this.selectedEdge && this.selectedEdge.edgeId === eid;
       const isTaken = this.activeEdgeId === eid;
+      g.classList.toggle('selected', !!isSel || isTaken);
       const path = g.querySelector('.edge-path');
       if (path) {
         path.classList.toggle('selected', !!isSel);
         path.classList.toggle('taken', !!isTaken);
-        path.setAttribute('marker-end', isTaken ? 'url(#arrow-active)' : 'url(#arrow)');
+        path.setAttribute('marker-end', isTaken || isSel ? 'url(#arrow-active)' : 'url(#arrow)');
       }
     }
   }
@@ -301,63 +357,50 @@ export class GraphView {
 
     // The ports are styled at `top: 50%; transform: translateY(-50%)`.
     // That means the port circle's vertical center is EXACTLY at 50% of the node height.
-    const h = el ? el.offsetHeight : (n?.type === 'end' ? 135 : 154);
-    const w = el ? el.offsetWidth : (n?.type === 'end' ? 220 : 260);
+    const h = el ? el.offsetHeight : n?.type === 'end' ? 135 : 154;
+    const w = el ? el.offsetWidth : n?.type === 'end' ? 220 : 260;
 
-    const portX = kind === 'out' ? (x + w) : x;
+    const portX = kind === 'out' ? x + w : x;
     const portY = y + Math.round(h / 2);
 
     return { x: portX, y: portY };
   }
 
-  #calcBezier(p1, p2) {
-    const dx = p2.x - p1.x;
-    const dy = p2.y - p1.y;
-
-    // Forward curve: smooth horizontal-to-horizontal cubic bezier (Blender / Unreal style)
-    if (dx >= 20) {
-      // Adaptive softness: scales with horizontal distance, with generous minimum
-      const offset = Math.max(50, Math.min(dx * 0.55, 320));
-      const c1x = p1.x + offset;
-      const c1y = p1.y;
-      const c2x = p2.x - offset;
-      const c2y = p2.y;
-      return `M ${p1.x} ${p1.y} C ${c1x} ${c1y}, ${c2x} ${c2y}, ${p2.x} ${p2.y}`;
+  #route(a, b, lane = 0) {
+    const dx = b.x - a.x;
+    const x = (a.x + b.x) / 2;
+    if (dx > 18) {
+      const y = (a.y + b.y) / 2 + lane * 42;
+      const d = `M${a.x} ${a.y} C${x} ${a.y + lane * 56} ${x} ${b.y + lane * 56} ${b.x} ${b.y}`;
+      return { d, mid: { x, y } };
     }
-
-    // Backward / Loop connection (dx < 20):
-    // Two smooth C1-continuous cubic curves passing through a rounded apex
-    const absDy = Math.abs(dy);
-    const loopX = Math.max(60, Math.min(140, Math.abs(dx) * 0.35 + 60));
-    const clearance = Math.max(50, 85 - absDy * 0.15);
-    const apexY = Math.min(p1.y, p2.y) - clearance;
-    const midX = (p1.x + p2.x) / 2;
-
-    return `M ${p1.x} ${p1.y} C ${p1.x + loopX} ${p1.y}, ${p1.x + loopX} ${apexY}, ${midX} ${apexY} C ${p2.x - loopX} ${apexY}, ${p2.x - loopX} ${p2.y}, ${p2.x} ${p2.y}`;
-  }
-
-  #calcMidpoint(p1, p2) {
-    const dx = p2.x - p1.x;
-    if (dx < 20) {
-      const absDy = Math.abs(p2.y - p1.y);
-      const clearance = Math.max(50, 85 - absDy * 0.15);
-      return { x: (p1.x + p2.x) / 2, y: Math.min(p1.y, p2.y) - clearance - 14 };
-    }
-    // Lift the label clear of the curve so it never overlaps a port socket.
-    const cx = (p1.x + p2.x) / 2;
-    const cy = (p1.y + p2.y) / 2;
-    const isHorizontal = Math.abs(p2.y - p1.y) < 12;
-    return { x: cx, y: isHorizontal ? cy - 16 : cy - 10 };
+    // Send reciprocal links on opposite sides of a vertical pair.
+    const below = a.y > b.y && dx > -320;
+    const sign = below ? -1 : 1;
+    const y = (below ? Math.max(a.y, b.y) : Math.min(a.y, b.y)) - sign * (132 + lane * 38);
+    const r = 40 + lane * 10;
+    const d = `M${a.x} ${a.y} Q${a.x + r} ${a.y} ${a.x + r} ${a.y - sign * 40}
+      V${y + sign * 32} Q${a.x + r} ${y} ${a.x + r - 32} ${y} H${b.x - r + 32}
+      Q${b.x - r} ${y} ${b.x - r} ${y + sign * 32} V${b.y - sign * 40} Q${b.x - r} ${b.y} ${b.x} ${b.y}`;
+    return { d, mid: { x, y }, loop: true };
   }
 
   // ---------------------------------------------------------------- Viewport transform
   #applyTransform() {
     const t = `translate(${this.panX}px, ${this.panY}px) scale(${this.scale})`;
     this.opts.nodesLayer.style.transform = t;
-    this.opts.edgesLayer.setAttribute('transform', `translate(${this.panX}, ${this.panY}) scale(${this.scale})`);
+    this.opts.edgesLayer.setAttribute(
+      'transform',
+      `translate(${this.panX}, ${this.panY}) scale(${this.scale})`,
+    );
     if (this.opts.draftEdge) {
-      this.opts.draftEdge.setAttribute('transform', `translate(${this.panX}, ${this.panY}) scale(${this.scale})`);
+      this.opts.draftEdge.setAttribute(
+        'transform',
+        `translate(${this.panX}, ${this.panY}) scale(${this.scale})`,
+      );
     }
+    this.opts.container.querySelector('.canvas-grid').style.backgroundPosition =
+      `${this.panX}px ${this.panY}px`;
     this.opts.hudZoom.textContent = `${Math.round(this.scale * 100)}%`;
   }
 
@@ -367,7 +410,7 @@ export class GraphView {
     let e = 0;
     for (const node of Object.values(this.flow.nodes || {})) e += (node.edges || []).length;
     this.opts.hudNodeCount.textContent = `${n} node${n === 1 ? '' : 's'}`;
-    this.opts.hudEdgeCount.textContent = `${e} edge${e === 1 ? '' : 's'}`;
+    this.opts.hudEdgeCount.textContent = `${e} branch${e === 1 ? '' : 'es'}`;
   }
 
   clientToGraph(clientX, clientY) {
@@ -378,28 +421,71 @@ export class GraphView {
     };
   }
 
-  fitView() {
-    if (!this.flow) return;
-    const nodes = Object.values(this.flow.nodes || {});
-    if (!nodes.length) return;
-    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-    for (const n of nodes) {
-      const x = n.ui?.x ?? 0, y = n.ui?.y ?? 0;
-      minX = Math.min(minX, x);
-      minY = Math.min(minY, y);
-      maxX = Math.max(maxX, x + 260);
-      maxY = Math.max(maxY, y + 140);
+  zoom(scale, x = this.opts.container.clientWidth / 2, y = this.opts.container.clientHeight / 2) {
+    scale = Math.max(0.02, Math.min(2.5, scale));
+    this.panX = x - ((x - this.panX) * scale) / this.scale;
+    this.panY = y - ((y - this.panY) * scale) / this.scale;
+    this.scale = scale;
+    this.#applyTransform();
+  }
+
+  reveal(id) {
+    if (this.outline) {
+      Array.from($('outline').children)
+        .find((el) => el.dataset.nodeId === id)
+        ?.scrollIntoView({ block: 'nearest' });
+      return;
     }
-    const rect = this.opts.container.getBoundingClientRect();
-    const pad = 60;
-    const graphW = maxX - minX + pad * 2;
-    const graphH = maxY - minY + pad * 2;
-    const sX = rect.width / graphW;
-    const sY = rect.height / graphH;
-    this.scale = Math.max(0.3, Math.min(1.4, Math.min(sX, sY)));
-    this.panX = rect.width / 2 - ((minX + maxX) / 2) * this.scale;
-    this.panY = rect.height / 2 - ((minY + maxY) / 2) * this.scale;
-    this.render();
+    const el = this.nodeEls.get(id);
+    if (!el) return;
+    const c = this.opts.container;
+    const rect = el.getBoundingClientRect(),
+      box = c.getBoundingClientRect();
+    if (
+      this.scale > 0.65 &&
+      rect.left >= box.left &&
+      rect.right <= box.right &&
+      rect.top >= box.top + 75 &&
+      rect.bottom < box.bottom - 60
+    )
+      return;
+    this.scale = Math.min(1, c.clientWidth / 300);
+    this.panX = c.clientWidth / 2 - (el.offsetLeft + el.offsetWidth / 2) * this.scale;
+    this.panY = c.clientHeight / 2 - (el.offsetTop + el.offsetHeight / 2) * this.scale;
+    this.#applyTransform();
+  }
+
+  fitView() {
+    if (!this.nodeEls.size) {
+      this.scale = 1;
+      this.panX = this.panY = 0;
+      this.#applyTransform();
+      return;
+    }
+    const c = this.opts.container;
+    const edges = this.opts.edgesLayer.getBBox();
+    const bounds = Array.from(this.nodeEls.values(), (el) => ({
+      x: el.offsetLeft - 8,
+      y: el.offsetTop - 30,
+      width: el.offsetWidth + 16,
+      height: el.offsetHeight + 30,
+    }));
+    if (edges.width || edges.height) bounds.push(edges);
+    const minX = Math.min(...bounds.map((b) => b.x)),
+      maxX = Math.max(...bounds.map((b) => b.x + b.width));
+    const minY = Math.min(...bounds.map((b) => b.y)),
+      maxY = Math.max(...bounds.map((b) => b.y + b.height));
+    this.scale = Math.max(
+      0.01,
+      Math.min(
+        1.15,
+        (c.clientWidth - Math.min(76, c.clientWidth * 0.07)) / (maxX - minX),
+        Math.max(c.clientHeight * 0.35, c.clientHeight - 164) / (maxY - minY),
+      ),
+    );
+    this.panX = (c.clientWidth - (minX + maxX) * this.scale) / 2;
+    this.panY = (c.clientHeight - (minY + maxY) * this.scale) / 2 + 8;
+    this.#applyTransform();
   }
 
   autoLayout() {
@@ -416,7 +502,8 @@ export class GraphView {
       layers.set(id, Math.max(layers.get(id) || 0, depth));
       const n = this.flow.nodes[id];
       for (const e of n.edges || []) if (e.to) queue.push({ id: e.to, depth: depth + 1 });
-      if (n.fallbackTarget) queue.push({ id: n.fallbackTarget, depth: depth + 1 });
+      if (n.onExhausted === 'goto') queue.push({ id: n.onExhaustedTarget, depth: depth + 1 });
+      if (n.fallback === 'goto') queue.push({ id: n.fallbackTarget, depth: depth + 1 });
     }
 
     // Unreachable nodes land on rightmost layer
@@ -433,7 +520,7 @@ export class GraphView {
     }
 
     const colWidth = 440;
-    const rowHeight = 180;
+    const rowHeight = 212;
     const startX = 60;
     const startY = 80;
 
@@ -443,7 +530,7 @@ export class GraphView {
         if (n) {
           n.ui = {
             x: startX + layerIdx * colWidth,
-            y: startY + rowIdx * rowHeight,
+            y: startY + (rowIdx - (ids.length - 1) / 2) * rowHeight,
           };
         }
       });
@@ -455,19 +542,30 @@ export class GraphView {
   }
 
   // ---------------------------------------------------------------- Events
+  cancelDrag() {
+    this.isPanning = false;
+    this.opts.container.classList.remove('panning');
+    if (this.draggingNode?.moved) this.opts.onFlowMutated();
+    this.draggingNode = this.draftConn = null;
+    this.opts.draftEdge.style.display = 'none';
+    this.opts.draftEdge.setAttribute('d', '');
+  }
+
   #initEvents() {
     const c = this.opts.container;
 
     // Pan with mouse drag on background
-    c.addEventListener('mousedown', (e) => {
+    c.addEventListener('pointerdown', (e) => {
+      if (!e.isPrimary || e.button !== 0) return;
       if (e.target !== c && e.target !== this.opts.svg && !e.target.classList.contains('canvas-grid')) return;
       this.isPanning = true;
       this.panStart = { x: e.clientX - this.panX, y: e.clientY - this.panY };
       c.classList.add('panning');
-      this.clearSelection();
+      if (this.selectedNodeId || this.selectedEdge) this.clearSelection();
     });
 
-    window.addEventListener('mousemove', (e) => {
+    window.addEventListener('pointermove', (e) => {
+      if (!e.isPrimary) return;
       if (this.isPanning) {
         this.panX = e.clientX - this.panStart.x;
         this.panY = e.clientY - this.panStart.y;
@@ -477,9 +575,8 @@ export class GraphView {
       if (this.draggingNode) {
         const dx = (e.clientX - this.draggingNode.startX) / this.scale;
         const dy = (e.clientY - this.draggingNode.startY) / this.scale;
-        if (Math.hypot(dx, dy) > 2) {
-          this.draggingNode.moved = true;
-        }
+        if (this.locked || (!this.draggingNode.moved && Math.hypot(dx, dy) * this.scale < 4)) return;
+        this.draggingNode.moved = true;
         const n = this.flow?.nodes?.[this.draggingNode.id];
         if (n) {
           n.ui = {
@@ -487,7 +584,10 @@ export class GraphView {
             y: Math.round((this.draggingNode.origY + dy) / 10) * 10,
           };
           const el = this.nodeEls.get(this.draggingNode.id);
-          if (el) { el.style.left = `${n.ui.x}px`; el.style.top = `${n.ui.y}px`; }
+          if (el) {
+            el.style.left = `${n.ui.x}px`;
+            el.style.top = `${n.ui.y}px`;
+          }
           this.#renderEdges();
         }
         return;
@@ -495,29 +595,29 @@ export class GraphView {
       if (this.draftConn) {
         const p2 = this.clientToGraph(e.clientX, e.clientY);
         const p1 = { x: this.draftConn.startX, y: this.draftConn.startY };
-        const d = this.#calcBezier(p1, p2);
+        const d = this.#route(p1, p2).d;
         this.opts.draftEdge.setAttribute('d', d);
       }
     });
 
-    window.addEventListener('mouseup', (e) => {
+    window.addEventListener('pointerup', (e) => {
+      if (!e.isPrimary) return;
       if (this.isPanning) {
         this.isPanning = false;
         c.classList.remove('panning');
       }
       if (this.draggingNode) {
-        const moved = this.draggingNode.moved;
+        const { moved, id } = this.draggingNode;
         this.draggingNode = null;
-        if (moved) {
-          this.opts.onFlowMutated?.();
-        }
+        if (moved) this.opts.onFlowMutated?.();
+        else this.selectNode(id);
       }
       if (this.draftConn) {
         // Did we drop onto an in-port?
         const target = document.elementFromPoint(e.clientX, e.clientY);
         const nodeEl = target?.closest('.bench-node');
         const toNodeId = nodeEl?.dataset?.nodeId;
-        if (toNodeId && toNodeId !== this.draftConn.fromNodeId) {
+        if (toNodeId && (toNodeId !== this.draftConn.fromNodeId || target.dataset.port === 'in')) {
           this.opts.onCreateEdge?.(this.draftConn.fromNodeId, toNodeId);
         }
         this.draftConn = null;
@@ -526,28 +626,18 @@ export class GraphView {
       }
     });
 
+    window.addEventListener('pointercancel', () => this.cancelDrag());
+    window.addEventListener('blur', () => this.cancelDrag());
     // Zoom on wheel (centered at mouse)
-    c.addEventListener('wheel', (e) => {
-      e.preventDefault();
-      const rect = c.getBoundingClientRect();
-      const mouseX = e.clientX - rect.left;
-      const mouseY = e.clientY - rect.top;
-      const factor = e.deltaY < 0 ? 1.1 : 0.9;
-      const newScale = Math.max(0.2, Math.min(2.5, this.scale * factor));
-
-      // preserve point under cursor
-      this.panX = mouseX - (mouseX - this.panX) * (newScale / this.scale);
-      this.panY = mouseY - (mouseY - this.panY) * (newScale / this.scale);
-      this.scale = newScale;
-      this.#applyTransform();
-    }, { passive: false });
+    c.addEventListener(
+      'wheel',
+      (e) => {
+        if (this.outline || e.target.closest('button') || e.ctrlKey || e.metaKey || !e.deltaY) return;
+        e.preventDefault();
+        const rect = c.getBoundingClientRect();
+        this.zoom(this.scale * (e.deltaY < 0 ? 1.1 : 1 / 1.1), e.clientX - rect.left, e.clientY - rect.top);
+      },
+      { passive: false },
+    );
   }
-}
-
-function escapeHtml(s) {
-  return String(s || '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
 }

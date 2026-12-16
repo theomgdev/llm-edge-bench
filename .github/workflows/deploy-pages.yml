@@ -38,7 +38,6 @@ jobs:
         run: |
           mkdir -p dist
           cp -r web/* dist/
-          cp -r core dist/core
 
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3

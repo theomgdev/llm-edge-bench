@@ -14,6 +14,9 @@
 
 import { matchGroup, normalize, describeCondition } from './matchers.js';
 
+import { compile, executeCode } from './code.js';
+import { checkLimits, checkCondition, checkNode } from './validation.js';
+
 export const NODE_TYPES = ['prompt', 'code', 'end'];
 
 /** Default empty flow. Every setting is driven by the UI. */
@@ -128,11 +131,11 @@ export function interpolate(template, vars = {}) {
   return String(template).replace(/\{\{\s*([^}]+?)\s*\}\}/g, (full, rawKey) => {
     const key = rawKey.trim();
     // 1. Direct match
-    if (vars[key] !== undefined && vars[key] !== null) return String(vars[key]);
+    if (Object.hasOwn(vars,key) && vars[key] != null) return String(vars[key]);
     // 2. $ prefix mismatch: match $foo with foo, or foo with $foo
     if (key.startsWith('$')) {
       const stripped = key.slice(1);
-      if (vars[stripped] !== undefined && vars[stripped] !== null) return String(vars[stripped]);
+      if (Object.hasOwn(vars,stripped) && vars[stripped] != null) return String(vars[stripped]);
     } else {
       const prepended = `$${key}`;
       if (vars[prepended] !== undefined && vars[prepended] !== null) return String(vars[prepended]);
@@ -152,18 +155,29 @@ export function interpolate(template, vars = {}) {
 export function validateFlow(flow) {
   const errors = [];
   const warnings = [];
+  if (!flow?.nodes || typeof flow.nodes !== 'object' || Array.isArray(flow.nodes) ||
+      Object.values(flow.nodes).some(n => !n || typeof n !== 'object' || !Array.isArray(n.edges ?? []) ||
+        n.edges?.some(e => !e || typeof e !== 'object'))) {
+    return {ok:false, errors:['Expected a node map with valid branch lists.'], warnings, hasExpr:false};
+  }
   const ids = Object.keys(flow.nodes || {});
+  const edgeIds = new Set();
+  checkLimits(flow.settings || {}, errors);
   if (!ids.length) errors.push('Flow contains no nodes.');
   if (!flow.startId) errors.push('No start node selected.');
-  else if (!flow.nodes[flow.startId]) errors.push(`Start node does not exist: ${flow.startId}`);
+  else if (!Object.hasOwn(flow.nodes, flow.startId)) errors.push(`Start node does not exist: ${flow.startId}`);
 
   for (const id of ids) {
     const n = flow.nodes[id];
+    if (n.id !== id) errors.push(`Node ID does not match key ${id}.`);
+    const report = msg => errors.push(`${nodeLabel(n)} — ${msg}`);
+    checkNode(n, report);
     if (n.type === 'end') continue;
+    if (!n.edges?.length) warnings.push(`${nodeLabel(n)} has no branches.`);
     if (n.type === 'code') {
       if (!String(n.code || '').trim()) warnings.push(`Node "${nodeLabel(n)}" has empty code.`);
       try {
-        new Function('context', 'vars', 'history', 'lastAnswer', `"use strict"; ${n.code}`);
+        compile(n.code);
       } catch (err) {
         errors.push(`Node "${nodeLabel(n)}" has JavaScript syntax error: ${err.message}`);
       }
@@ -173,11 +187,10 @@ export function validateFlow(flow) {
     const seen = new Set();
     for (const e of n.edges || []) {
       if (!e.to) errors.push(`Node "${nodeLabel(n)}" has an edge with no target.`);
-      else if (!flow.nodes[e.to]) errors.push(`Node "${nodeLabel(n)}" points to a non-existent node: ${e.to}`);
-      if (e.condition?.type === 'regex') {
-        try { new RegExp(e.condition.value, e.condition.flags || 'i'); }
-        catch (err) { errors.push(`Node "${nodeLabel(n)}" has an invalid regex: ${err.message}`); }
-      }
+      else if (!Object.hasOwn(flow.nodes,e.to)) errors.push(`Node "${nodeLabel(n)}" points to a non-existent node: ${e.to}`);
+      if (!e.id || edgeIds.has(e.id)) report('Missing or duplicate branch ID.');
+      edgeIds.add(e.id);
+      checkCondition(e.condition, msg => report(`Branch ${n.edges.indexOf(e) + 1} · ${msg}`));
       const sig = JSON.stringify(e.condition);
       if (seen.has(sig)) warnings.push(`Node "${nodeLabel(n)}" has duplicate conditions.`);
       seen.add(sig);
@@ -186,15 +199,15 @@ export function validateFlow(flow) {
     if (alwaysAt >= 0 && alwaysAt < (n.edges.length - 1)) {
       warnings.push(`Node "${nodeLabel(n)}": "always" edge is not last — ${n.edges.length - alwaysAt - 1} edge(s) below it will never be evaluated.`);
     }
-    if (n.fallback === 'goto' && !flow.nodes[n.fallbackTarget || '']) {
+    if (n.fallback === 'goto' && !Object.hasOwn(flow.nodes,n.fallbackTarget || '')) {
       errors.push(`Node "${nodeLabel(n)}" fallback goto target does not exist.`);
     }
-    if (n.onExhausted === 'goto' && !flow.nodes[n.onExhaustedTarget || '']) {
+    if (n.onExhausted === 'goto' && !Object.hasOwn(flow.nodes,n.onExhaustedTarget || '')) {
       errors.push(`Node "${nodeLabel(n)}" exhausted goto target does not exist.`);
     }
   }
 
-  if (flow.startId && flow.nodes[flow.startId]) {
+  if (flow.startId && Object.hasOwn(flow.nodes, flow.startId)) {
     const reach = reachable(flow);
     for (const id of ids) if (!reach.has(id)) warnings.push(`Node "${nodeLabel(flow.nodes[id])}" is unreachable.`);
   }
@@ -215,12 +228,12 @@ export function reachable(flow) {
   const stack = [flow.startId];
   while (stack.length) {
     const id = stack.pop();
-    if (!id || seen.has(id) || !flow.nodes[id]) continue;
+    if (!id || seen.has(id) || !Object.hasOwn(flow.nodes,id)) continue;
     seen.add(id);
     const n = flow.nodes[id];
     for (const e of n.edges || []) if (e.to) stack.push(e.to);
-    if (n.fallbackTarget) stack.push(n.fallbackTarget);
-    if (n.onExhaustedTarget) stack.push(n.onExhaustedTarget);
+    if (n.fallback === 'goto' && n.fallbackTarget) stack.push(n.fallbackTarget);
+    if (n.onExhausted === 'goto' && n.onExhaustedTarget) stack.push(n.onExhaustedTarget);
   }
   return seen;
 }
@@ -269,7 +282,13 @@ export async function runFlow(flow, client, opts = {}) {
   const startedAt = Date.now();
   const maxSteps = opts.maxSteps ?? s.maxSteps ?? 40;
   const maxMs = opts.maxMs ?? s.maxMs ?? 600000;
-  const normOpts = { ...(s.normalize || {}), ...(opts.normalize || {}) };
+  const controller = new AbortController();
+  const abort = () => controller.abort();
+  if (opts.signal?.aborted) abort();
+  else opts.signal?.addEventListener('abort', abort);
+  const timer = setTimeout(abort, Math.min(2147483647, maxMs));
+  const { signal } = controller;
+  const stopped = () => opts.shouldStop?.() || opts.signal?.aborted;
 
   const run = {
     id: uid('run'),
@@ -284,7 +303,7 @@ export async function runFlow(flow, client, opts = {}) {
     stopReason: null,
     score: 0,
     outcome: null,
-    visits: {},
+    visits: Object.create(null),
     pathNodeIds: [],
     usage: { requests: 0, promptTokens: 0, completionTokens: 0, totalTokens: 0 },
     error: null,
@@ -302,11 +321,20 @@ export async function runFlow(flow, client, opts = {}) {
 
   try {
     while (true) {
-      if (opts.shouldStop?.()) { run.status = 'stopped'; run.stopReason = 'stopped by user'; break; }
+      if (stopped() || signal.aborted || Date.now() - startedAt >= maxMs) {
+        run.status = 'stopped';
+        run.stopReason = stopped() ? 'stopped by user' : `time budget reached (${maxMs} ms)`;
+        break;
+      }
       if (!currentId) { run.status = 'done'; run.stopReason = 'end of path (no target)'; break; }
-      const node = flow.nodes[currentId];
+      const node = Object.hasOwn(flow.nodes,currentId) ? flow.nodes[currentId] : null;
       if (!node) { run.status = 'error'; run.stopReason = `node not found: ${currentId}`; break; }
 
+      if (node.type !== 'end' && run.steps.length >= maxSteps) {
+        run.status = 'stopped';
+        run.stopReason = `step budget reached (${maxSteps})`;
+        break;
+      }
       run.visits[currentId] = (run.visits[currentId] || 0) + 1;
       run.pathNodeIds.push(currentId);
 
@@ -317,140 +345,15 @@ export async function runFlow(flow, client, opts = {}) {
           index: run.steps.length, nodeId: node.id, nodeTitle: nodeLabel(node), type: 'end',
           outcome: run.outcome, score: Number(node.score) || 0, note: node.prompt || '',
         });
-        emit({ type: 'node:end', runId: run.id, nodeId: node.id, outcome: run.outcome, score: Number(node.score) || 0 });
+        emit({ type: 'node:end', step: run.steps.at(-1), runId: run.id, nodeId: node.id, outcome: run.outcome, score: Number(node.score) || 0 });
         run.status = 'done';
         run.stopReason = `reached end node: ${nodeLabel(node)}`;
         break;
       }
 
-      if (run.steps.length >= maxSteps) { run.status = 'stopped'; run.stopReason = `step budget reached (${maxSteps})`; break; }
-      if (Date.now() - startedAt > maxMs) { run.status = 'stopped'; run.stopReason = `time budget reached (${Math.round(maxMs / 1000)}s)`; break; }
-
       attempts[currentId] = (attempts[currentId] || 0) + 1;
       const attempt = attempts[currentId];
       const budget = node.maxAttempts ?? (node.type === 'code' ? 1 : (s.defaultMaxAttempts ?? 5));
-
-      // Code Node execution
-      if (node.type === 'code') {
-        emit({ type: 'step:code', runId: run.id, nodeId: node.id, attempt, step: run.steps.length });
-        const stepStart = Date.now();
-        let rawAnswer = '';
-        let codeErr = null;
-        const codeTimeoutMs = Number(node.timeoutMs) || 5000;
-
-        try {
-          // Sandboxed JS execution of author script with context, vars, history, lastAnswer
-          // eslint-disable-next-line no-new-func
-          const fn = new Function('context', 'vars', 'history', 'lastAnswer', `
-            "use strict";
-            const { input, step, node, run } = context;
-            ${node.code}
-          `);
-          const ctx = {
-            input: vars.lastAnswer || '',
-            vars,
-            history,
-            lastAnswer: vars.lastAnswer || '',
-            node,
-            step: run.steps.length + 1,
-            run,
-          };
-          const execPromise = Promise.resolve(fn(ctx, vars, history, vars.lastAnswer || ''));
-          const timeoutPromise = new Promise((_, reject) =>
-            setTimeout(() => reject(new Error(`Code execution exceeded timeout (${codeTimeoutMs}ms)`)), codeTimeoutMs)
-          );
-          const res = await Promise.race([execPromise, timeoutPromise]);
-          rawAnswer = typeof res === 'object' && res !== null ? JSON.stringify(res) : String(res ?? '');
-        } catch (err) {
-          codeErr = err;
-          rawAnswer = `[CODE ERROR] ${err.message}`;
-        }
-
-        const latencyMs = Date.now() - stepStart;
-        const normOpts = { ...(s.normalize || {}), ...(node.normalize || {}) };
-        const normAnswer = normalize(rawAnswer, normOpts);
-
-        // Always update lastAnswer so downstream nodes receive this code output
-        const ansTrim = rawAnswer.trim();
-        vars.lastAnswer = ansTrim;
-        vars.$lastAnswer = ansTrim;
-        vars.answer = ansTrim;
-        vars.$answer = ansTrim;
-        vars.prevNode = node.id;
-        vars.$prevNode = node.id;
-
-        // test outgoing edges in order
-        let taken = null;
-        const tried = [];
-        for (const edge of node.edges || []) {
-          const cond = prepCondition(edge.condition, true, vars);
-          const res = matchGroup(normAnswer, cond);
-          tried.push({ edgeId: edge.id, label: edge.label || describeCondition(edge.condition), ok: res.ok, detail: res.detail });
-          if (res.ok) { taken = { edge, res }; break; }
-        }
-
-        const step = {
-          index: run.steps.length,
-          nodeId: node.id,
-          nodeTitle: nodeLabel(node),
-          type: 'code',
-          attempt,
-          prompt: node.code,
-          answer: rawAnswer,
-          latencyMs,
-          triedEdges: tried,
-          matchedEdgeId: taken?.edge.id || null,
-          matchedLabel: taken ? (taken.edge.label || describeCondition(taken.edge.condition)) : null,
-          matchDetail: taken?.res.detail || null,
-          score: 0,
-          nextNodeId: null,
-          action: null,
-          error: codeErr ? codeErr.message : null,
-        };
-
-        if (taken) {
-          const { edge, res } = taken;
-          if (res.captures) Object.assign(vars, res.captures);
-          step.score = (Number(node.score) || 0) + (Number(edge.score) || 0);
-          run.score += step.score;
-          step.nextNodeId = edge.to;
-          step.action = 'edge';
-          if (edge.resetAttempts !== false) attempts[currentId] = 0;
-          if (edge.inject) pendingInject = interpolate(edge.inject, { ...vars, attempt: String(attempt) });
-          run.steps.push(step);
-          emit({ type: 'step:done', runId: run.id, step, edgeId: edge.id, nextNodeId: edge.to });
-          currentId = edge.to;
-          continue;
-        }
-
-        // no edge matched on code node
-        if (attempt >= budget) {
-          step.action = `exhausted:${node.onExhausted}`;
-          step.nextNodeId = node.onExhausted === 'goto' ? node.onExhaustedTarget : null;
-          run.steps.push(step);
-          emit({ type: 'step:done', runId: run.id, step, exhausted: true });
-          emit({ type: 'node:exhausted', runId: run.id, nodeId: node.id, attempts: attempt, budget });
-          if (node.onExhausted === 'goto' && node.onExhaustedTarget) {
-            attempts[currentId] = 0;
-            currentId = node.onExhaustedTarget;
-            continue;
-          }
-          run.status = 'done';
-          run.stopReason = `code node ${nodeLabel(node)} exhausted attempts (${budget})`;
-          break;
-        }
-
-        // fallback on code node
-        step.action = node.fallback === 'goto' ? 'fallback:goto' : 'fallback:retry';
-        step.nextNodeId = node.fallback === 'goto' ? node.fallbackTarget : node.id;
-        run.steps.push(step);
-        emit({ type: 'step:done', runId: run.id, step, fallback: true });
-        if (node.fallback === 'goto' && node.fallbackTarget) {
-          attempts[currentId] = 0;
-          currentId = node.fallbackTarget;
-        }
-        continue;
-      }
 
       // context reset requests
       if (resetNext || (node.resetContextOnEnter && attempt === 1)) {
@@ -458,102 +361,126 @@ export async function runFlow(flow, client, opts = {}) {
         resetNext = false;
       }
 
-      const memory = opts.memory || node.memory || s.memory || 'conversation';
-      const retryMemory = node.retryMemory || s.retryMemory || 'keep';
-      const historyTurns = node.historyTurns ?? s.historyTurns ?? 0;
-      const trialCfg = { ...(s.trialCounter || {}), ...(node.trialCounter || {}) };
+      const isCode = node.type === 'code';
+      let rawAnswer, userContent, codeError;
+      let resp = {};
+      const stepStart = Date.now();
+      if (isCode) {
+        emit({ type: 'step:code', runId: run.id, nodeId: node.id, attempt, step: run.steps.length });
+        userContent = node.code;
+        try {
+          rawAnswer = await executeCode({
+            input: vars.lastAnswer || '', vars, history, lastAnswer: vars.lastAnswer || '',
+            node, step: run.steps.length + 1, run,
+          }, signal);
+        } catch (err) {
+          codeError = String(err?.message ?? err);
+          rawAnswer = `[CODE ERROR] ${codeError}`;
+        }
+      } else {
+        const memory = opts.memory || node.memory || s.memory || 'conversation';
+        const retryMemory = node.retryMemory || s.retryMemory || 'keep';
+        const historyTurns = node.historyTurns ?? s.historyTurns ?? 0;
+        const trialCfg = { ...(s.trialCounter || {}), ...(node.trialCounter || {}) };
 
-      // build prompt with live variables
-      const liveVars = {
-        ...vars,
-        attempt: String(attempt),
-        $attempt: String(attempt),
-        budget: String(budget),
-        $budget: String(budget),
-        remaining: String(Math.max(0, budget - attempt)),
-        $remaining: String(Math.max(0, budget - attempt)),
-        step: String(run.steps.length + 1),
-        $step: String(run.steps.length + 1),
-        node: nodeLabel(node),
-        $node: nodeLabel(node),
-      };
-      const promptText = interpolate(node.prompt, liveVars);
-
-      let trialText = '';
-      if (trialCfg.enabled && !(trialCfg.skipFirst && attempt === 1)) {
-        trialText = interpolate(trialCfg.template || '[Attempt {{attempt}}/{{budget}}]', liveVars);
-      }
-
-      let userContent = promptText;
-      if (pendingInject) userContent = `${pendingInject}\n\n${userContent}`.trim();
-      if (trialText && trialCfg.position !== 'system') {
-        userContent = trialCfg.position === 'suffix' ? `${userContent}\n\n${trialText}` : `${trialText}\n${userContent}`;
-      }
-      pendingInject = '';
-
-      let sysText = interpolate(node.systemPrompt ?? s.systemPrompt ?? '', liveVars);
-      if (trialText && trialCfg.position === 'system') sysText = `${sysText}\n${trialText}`.trim();
-
-      // build message list based on memory policy
-      let carried = memory === 'isolated' ? [] : applyRetryMemory(history, node.id, retryMemory, s.retryMemoryNote);
-      if (memory === 'window' && historyTurns > 0) carried = carried.slice(-historyTurns * 2);
-
-      const messages = [];
-      if (sysText.trim()) messages.push({ role: 'system', content: sysText });
-      messages.push(...carried.map(({ role, content }) => ({ role, content })));
-      messages.push({ role: 'user', content: userContent });
-
-      const params = { ...(s.params || {}), ...(node.params || {}), ...(opts.params || {}) };
-
-      // cache buster: prevents gateways from returning cached responses on retry
-      const cb = { ...(s.cacheBuster || {}), ...(opts.cacheBuster || {}) };
-      if (cb.enabled && cb.mode !== 'off' && attempt > 1) {
-        const nonce = `${run.id}-${node.id}-${attempt}-${Math.random().toString(36).slice(2, 8)}`;
-        if (cb.mode === 'seed') params.seed = Math.floor(Math.random() * 2 ** 31);
-        else if (cb.mode === 'system') messages.unshift({ role: 'system', content: `# session: ${nonce}` });
-        else params.user = nonce; // default: OpenAI 'user' parameter, does not pollute prompt
-      }
-
-      emit({ type: 'step:prompt', runId: run.id, nodeId: node.id, attempt, prompt: userContent, step: run.steps.length, messageCount: messages.length });
-
-      // call model
-      let resp;
-      try {
-        resp = await client.chat(messages, params);
-      } catch (err) {
-        const step = {
-          index: run.steps.length, nodeId: node.id, nodeTitle: nodeLabel(node), type: 'error',
-          attempt, prompt: userContent, answer: '', error: err.message, latencyMs: 0,
+        // build prompt with live variables
+        const liveVars = {
+          ...vars,
+          attempt: String(attempt),
+          $attempt: String(attempt),
+          budget: String(budget),
+          $budget: String(budget),
+          remaining: String(Math.max(0, budget - attempt)),
+          $remaining: String(Math.max(0, budget - attempt)),
+          step: String(run.steps.length + 1),
+          $step: String(run.steps.length + 1),
+          node: nodeLabel(node),
+          $node: nodeLabel(node),
         };
-        run.steps.push(step);
-        emit({ type: 'step:error', runId: run.id, nodeId: node.id, error: err.message, step: step.index });
-        run.status = 'error';
-        run.stopReason = `model error: ${err.message}`;
-        run.error = err.message;
-        break;
+        const promptText = interpolate(node.prompt, liveVars);
+
+        let trialText = '';
+        if (trialCfg.enabled && !(trialCfg.skipFirst && attempt === 1)) {
+          trialText = interpolate(trialCfg.template || '[Attempt {{attempt}}/{{budget}}]', liveVars);
+        }
+
+        userContent = promptText;
+        if (pendingInject) userContent = `${pendingInject}\n\n${userContent}`.trim();
+        if (trialText && trialCfg.position !== 'system') {
+          userContent = trialCfg.position === 'suffix' ? `${userContent}\n\n${trialText}` : `${trialText}\n${userContent}`;
+        }
+        pendingInject = '';
+
+        let sysText = interpolate(node.systemPrompt ?? s.systemPrompt ?? '', liveVars);
+        if (trialText && trialCfg.position === 'system') sysText = `${sysText}\n${trialText}`.trim();
+
+        // build message list based on memory policy
+        let carried = memory === 'isolated' ? [] : applyRetryMemory(history, node.id, retryMemory, s.retryMemoryNote);
+        if (memory === 'window' && historyTurns > 0) carried = carried.slice(-historyTurns * 2);
+
+        const messages = [];
+        if (sysText.trim()) messages.push({ role: 'system', content: sysText });
+        messages.push(...carried.map(({ role, content }) => ({ role, content })));
+        messages.push({ role: 'user', content: userContent });
+
+        const params = { ...(s.params || {}), ...(node.params || {}), ...(opts.params || {}) };
+        // A flow cannot silently change the model being compared.
+        if (client.model) params.model = client.model;
+
+        // cache buster: prevents gateways from returning cached responses on retry
+        const cb = { ...(s.cacheBuster || {}), ...(opts.cacheBuster || {}) };
+        if (cb.enabled && cb.mode !== 'off' && attempt > 1) {
+          const nonce = `${run.id}-${node.id}-${attempt}-${Math.random().toString(36).slice(2, 8)}`;
+          if (cb.mode === 'seed') params.seed = Math.floor(Math.random() * 2 ** 31);
+          else if (cb.mode === 'system') messages.unshift({ role: 'system', content: `# session: ${nonce}` });
+          else params.user = nonce; // default: OpenAI 'user' parameter, does not pollute prompt
+        }
+
+        emit({ type: 'step:prompt', runId: run.id, nodeId: node.id, attempt, prompt: userContent, step: run.steps.length, messageCount: messages.length });
+
+        // call model
+        try {
+          resp = await withAbort(client.chat(messages, params, signal), signal);
+        } catch (err) {
+          if (signal.aborted) continue;
+          const step = {
+            index: run.steps.length, nodeId: node.id, nodeTitle: nodeLabel(node), type: 'error',
+            attempt, prompt: userContent, answer: '', error: err.message, latencyMs: Date.now() - stepStart,
+          };
+          run.steps.push(step);
+          emit({ type: 'step:error', runId: run.id, nodeId: node.id, error: err.message, step: step.index, failedStep: step });
+          run.status = 'error';
+          run.stopReason = `model error: ${err.message}`;
+          run.error = err.message;
+          break;
+        }
+
+        run.usage.requests++;
+        run.usage.promptTokens += resp.usage?.promptTokens || 0;
+        run.usage.completionTokens += resp.usage?.completionTokens || 0;
+        run.usage.totalTokens += resp.usage?.totalTokens || 0;
+
+        rawAnswer = resp.text || '';
+
+        if (memory !== 'isolated') {
+          history.push(
+            { role: 'user', content: userContent, __nodeId: node.id, __attempt: attempt },
+            { role: 'assistant', content: rawAnswer, __nodeId: node.id, __attempt: attempt }
+          );
+        }
+
       }
-
-      run.usage.requests++;
-      run.usage.promptTokens += resp.usage?.promptTokens || 0;
-      run.usage.completionTokens += resp.usage?.completionTokens || 0;
-      run.usage.totalTokens += resp.usage?.totalTokens || 0;
-
-      const rawAnswer = resp.text || '';
-      const normAnswer = normalize(rawAnswer, normOpts);
-
-      if (memory !== 'isolated') {
-        history.push(
-          { role: 'user', content: userContent, __nodeId: node.id, __attempt: attempt },
-          { role: 'assistant', content: rawAnswer, __nodeId: node.id, __attempt: attempt }
-        );
-      }
+      if (stopped() || signal.aborted || Date.now() - startedAt >= maxMs) continue;
+      const normOpts = { ...s.normalize, ...node.normalize, ...opts.normalize };
+      const original = normalize(rawAnswer, { ...normOpts, lower: false });
+      const normAnswer = normOpts.lower ? original.toLowerCase() : original;
 
       // test outgoing edges in order
       let taken = null;
       const tried = [];
       for (const edge of node.edges || []) {
         const cond = prepCondition(edge.condition, opts.allowExpr, vars);
-        const res = matchGroup(normAnswer, cond);
+        const res = matchGroup(normAnswer, cond, original);
         tried.push({ edgeId: edge.id, label: edge.label || describeCondition(edge.condition), ok: res.ok, detail: res.detail });
         if (res.ok) { taken = { edge, res }; break; }
       }
@@ -562,16 +489,18 @@ export async function runFlow(flow, client, opts = {}) {
         index: run.steps.length,
         nodeId: node.id,
         nodeTitle: nodeLabel(node),
-        type: 'prompt',
+        type: isCode ? 'code' : 'prompt',
+        error: codeError,
         attempt,
         prompt: userContent,
         answer: rawAnswer,
         normalized: normAnswer,
         reasoning: resp.reasoning || '',
-        latencyMs: resp.latencyMs || 0,
+        latencyMs: resp.latencyMs ?? Date.now() - stepStart,
         usage: resp.usage,
         finishReason: resp.finishReason,
         evaluations: tried,
+        ...(isCode ? { triedEdges: tried } : {}),
         matchedEdgeId: taken?.edge.id || null,
         matchedLabel: taken ? (taken.edge.label || describeCondition(taken.edge.condition)) : null,
         matchDetail: taken?.res.detail || null,
@@ -654,11 +583,24 @@ export async function runFlow(flow, client, opts = {}) {
     run.error = err.stack || err.message;
   }
 
+  clearTimeout(timer);
+  opts.signal?.removeEventListener('abort', abort);
   run.finishedAt = Date.now();
   run.durationMs = run.finishedAt - startedAt;
   run.vars = vars;
   emit({ type: 'run:end', runId: run.id, status: run.status, score: run.score, outcome: run.outcome, stopReason: run.stopReason, durationMs: run.durationMs });
   return run;
+}
+
+async function withAbort(promise, signal) {
+  let abort;
+  const cancelled = new Promise((_, reject) => {
+    abort = () => reject(signal.reason);
+    if (signal.aborted) abort();
+    else signal.addEventListener('abort', abort);
+  });
+  try { return await Promise.race([promise, cancelled]); }
+  finally { signal.removeEventListener('abort', abort); }
 }
 
 function prepCondition(cond, allowExpr, vars = {}) {
@@ -693,8 +635,8 @@ function prepCondition(cond, allowExpr, vars = {}) {
  * @param {Array<{label:string, client:object}>} targets
  */
 export async function runBatch(flow, targets, opts = {}) {
-  const repeats = Math.max(1, opts.repeats || 1);
-  const concurrency = Math.max(1, opts.concurrency || 1);
+  const { repeats = 1, concurrency = 1 } = opts;
+  if (![repeats, concurrency].every(n => Number.isSafeInteger(n) && n > 0)) throw new RangeError('Use positive integer batch sizes.');
   const jobs = [];
   for (const t of targets) for (let i = 0; i < repeats; i++) jobs.push({ target: t, index: i });
 
@@ -702,7 +644,7 @@ export async function runBatch(flow, targets, opts = {}) {
   let cursor = 0;
   const worker = async () => {
     while (cursor < jobs.length) {
-      if (opts.shouldStop?.()) return;
+      if (opts.signal?.aborted || opts.shouldStop?.()) return;
       const myIndex = cursor++;
       const job = jobs[myIndex];
       results[myIndex] = await runFlow(flow, job.target.client, {
@@ -719,12 +661,12 @@ export async function runBatch(flow, targets, opts = {}) {
 
 /** Computes summary statistics from a run collection. */
 export function summarize(runs) {
-  const byModel = {};
+  const byModel = Object.create(null);
   for (const r of runs) {
     const key = r.model || '(no model)';
     const m = byModel[key] ||= {
-      model: key, runs: 0, score: 0, scores: [], outcomes: {}, steps: 0,
-      requests: 0, tokens: 0, durationMs: 0, errors: 0, nodeVisits: {}, firstTryWins: 0, retries: 0,
+      model: key, runs: 0, score: 0, scores: [], outcomes: Object.create(null), steps: 0,
+      requests: 0, tokens: 0, durationMs: 0, errors: 0, nodeVisits: Object.create(null), firstTryWins: 0, retries: 0,
     };
     m.runs++;
     m.score += r.score || 0;
@@ -738,7 +680,7 @@ export function summarize(runs) {
     for (const [id, c] of Object.entries(r.visits || {})) m.nodeVisits[id] = (m.nodeVisits[id] || 0) + c;
     const retried = (r.steps || []).filter((s) => s.action === 'fallback:retry').length;
     m.retries += retried;
-    if (retried === 0 && r.outcome === 'pass') m.firstTryWins++;
+    if (retried === 0 && r.outcome === 'pass' && !Object.values(r.visits || {}).some(v => v > 1)) m.firstTryWins++;
   }
   for (const m of Object.values(byModel)) {
     m.avgScore = m.runs ? m.score / m.runs : 0;

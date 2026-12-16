@@ -44,7 +44,7 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === '/api/config' && req.method === 'GET') return json(res, 200, {
       hasServerKey: !!SERVER_KEY,
       serverBaseUrl: SERVER_BASE || null,
-      version: '0.1.0',
+      version: '0.2.0',
     });
     if (url.pathname === '/api/examples' && req.method === 'GET') return await listExamples(res);
     if (url.pathname.startsWith('/api/')) return json(res, 404, { error: 'bilinmeyen endpoint' });
@@ -83,7 +83,7 @@ async function handleProxy(req, res) {
   const ctrl = new AbortController();
   const timeoutMs = Number(body.timeoutMs) || 180000;
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
-  req.on('close', () => ctrl.abort());
+  res.on('close', () => { if (!res.writableEnded) ctrl.abort(); });
 
   const started = Date.now();
   try {
@@ -133,20 +133,19 @@ async function listExamples(res) {
 async function serveStatic(pathname, res) {
   let rel = decodeURIComponent(pathname);
   if (rel === '/' || rel === '') rel = '/index.html';
-  // core/ directory is served directly outside web root
-  let filePath;
-  if (rel.startsWith('/core/')) filePath = path.join(__dirname, rel);
-  else filePath = path.join(ROOT, rel);
-
-  const resolved = path.resolve(filePath);
-  const allowed = [path.resolve(ROOT), path.resolve(path.join(__dirname, 'core'))];
-  if (!allowed.some((a) => resolved === a || resolved.startsWith(a + path.sep))) {
+  const resolved = path.resolve(path.join(ROOT, rel));
+  if (!resolved.startsWith(ROOT + path.sep)) {
     return json(res, 403, { error: 'forbidden path' });
   }
   try {
     const stat = await fsp.stat(resolved);
     if (stat.isDirectory()) return json(res, 404, { error: 'not found' });
     const ext = path.extname(resolved).toLowerCase();
+    if (rel === '/index.html') {
+      const page = await fsp.readFile(resolved, 'utf8');
+      res.writeHead(200, {'content-type': MIME[ext], 'cache-control': 'no-cache'});
+      return res.end(page.replace('<head>', '<head><meta name="local-proxy" content="/api/llm">'));
+    }
     res.writeHead(200, {
       'content-type': MIME[ext] || 'application/octet-stream',
       'content-length': stat.size,

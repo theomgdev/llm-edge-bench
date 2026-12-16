@@ -50,7 +50,7 @@ export function extractNumbers(text) {
   if (!text) return [];
   const out = [];
   // 1.234,56 / 1,234.56 / -42 / 3.14 / 50%
-  const re = /[-+]?\d[\d\s.,]*\d|[-+]?\d/g;
+  const re = /[-+]?(?:\d+(?:[.,]\d+)*|[.,]\d+)(?:e[+-]?\d+)?/gi;
   for (const raw of text.match(re) || []) {
     const cleaned = cleanNumeric(raw);
     if (cleaned !== null) out.push(cleaned);
@@ -68,9 +68,9 @@ function cleanNumeric(raw) {
     else s = s.replace(/,/g, '');
   } else if (hasComma) {
     // 1,234 -> thousands ; 3,5 -> decimal (decided by the grouping pattern)
-    s = /^[-+]?\d{1,3}(,\d{3})+$/.test(s) ? s.replace(/,/g, '') : s.replace(',', '.');
+    s = /^[-+]?[1-9]\d{0,2}(,\d{3})+$/.test(s) ? s.replace(/,/g, '') : s.replace(',', '.');
   } else if (hasDot) {
-    if (/^[-+]?\d{1,3}(\.\d{3})+$/.test(s)) s = s.replace(/\./g, '');
+    if (/^[-+]?[1-9]\d{0,2}(\.\d{3})+$/.test(s)) s = s.replace(/\./g, '');
   }
   s = s.replace(/[.,]+$/, '');
   const n = Number(s);
@@ -102,7 +102,7 @@ function evaluate(text, cond) {
     case 'contains': {
       const hay = cond.caseSensitive ? text : text.toLowerCase();
       const needle = cond.caseSensitive ? value : value.toLowerCase();
-      if (!needle) return { ok: false, detail: 'empty search text' };
+      if (!needle) return { ok: false, detail: 'empty search text', error:'empty' };
       const at = hay.indexOf(needle);
       return { ok: at >= 0, detail: at >= 0 ? `"${value}" @${at}` : `"${value}" not found` };
     }
@@ -117,13 +117,14 @@ function evaluate(text, cond) {
     case 'endsWith': {
       const a = cond.caseSensitive ? text.trim() : text.trim().toLowerCase();
       const b = cond.caseSensitive ? value.trim() : value.trim().toLowerCase();
+      if (!b) return { ok: false, detail: 'empty text', error: 'empty' };
       const ok = type === 'startsWith' ? a.startsWith(b) : a.endsWith(b);
       return { ok, detail: `${type}("${b}") = ${ok}` };
     }
 
     case 'word': {
       // word-boundary search: "4" does not match inside "14"
-      if (!value) return { ok: false, detail: 'empty word' };
+      if (!value) return { ok: false, detail: 'empty word', error:'empty' };
       const flags = cond.caseSensitive ? 'u' : 'iu';
       const re = new RegExp(`(?:^|[^\\p{L}\\p{N}_])${escapeRe(value)}(?:$|[^\\p{L}\\p{N}_])`, flags);
       const ok = re.test(text);
@@ -145,12 +146,12 @@ function evaluate(text, cond) {
     case 'regex': {
       let re;
       try {
-        re = new RegExp(value, cond.flags || 'i');
+        re = new RegExp(value, cond.flags ?? 'i');
       } catch (err) {
         return { ok: false, detail: `invalid regex: ${err.message}`, error: err.message };
       }
       const m = re.exec(text);
-      if (!m) return { ok: false, detail: `/${value}/${cond.flags || 'i'} did not match` };
+      if (!m) return { ok: false, detail: `/${value}/${cond.flags ?? 'i'} did not match` };
       const captures = {
         $0: m[0],
         0: m[0],
@@ -211,7 +212,7 @@ function evaluate(text, cond) {
     }
 
     case 'length': {
-      const len = text.trim().length;
+      const len = Array.from(text.trim()).length;
       const min = cond.min == null ? -Infinity : Number(cond.min);
       const max = cond.max == null ? Infinity : Number(cond.max);
       const ok = len >= min && len <= max;
@@ -219,11 +220,11 @@ function evaluate(text, cond) {
     }
 
     case 'json': {
-      const parsed = tryParseJson(text);
+      const parsed = tryParseJson(text, cond.strict);
       if (!parsed.ok) return { ok: false, detail: 'no valid JSON found' };
       if (!cond.path) {
         const raw = JSON.stringify(parsed.value);
-        return { ok: true, captures: { $json: raw, json: raw, $0: raw, 0: raw }, detail: 'valid JSON' };
+        return { ok: cond.value == null || cond.value === '' || (typeof parsed.value !== 'object' && String(parsed.value) === String(cond.value)) || raw === String(cond.value), captures: { $json: raw, json: raw, $0: raw, 0: raw }, detail: 'valid JSON' };
       }
       const got = getPath(parsed.value, cond.path);
       if (got === undefined) return { ok: false, detail: `path missing: ${cond.path}` };
@@ -240,7 +241,9 @@ function evaluate(text, cond) {
       if (cond.value === '' || cond.value == null) {
         return { ok: true, captures, detail: `${cond.path} = ${JSON.stringify(got)}` };
       }
-      const ok = String(got).trim().toLowerCase() === String(cond.value).trim().toLowerCase();
+      const ok = cond.strict
+        ? got === cond.value || (typeof got !== 'string' && typeof cond.value === 'string' && valStr === cond.value)
+        : valStr.trim().toLowerCase() === String(cond.value).trim().toLowerCase();
       return { ok, captures, detail: `${cond.path} = ${JSON.stringify(got)} vs ${cond.value}` };
     }
 
@@ -266,7 +269,7 @@ function evaluate(text, cond) {
   }
 }
 
-function tryParseJson(text) {
+function tryParseJson(text, strict) {
   const trimmed = text.trim();
   const candidates = [trimmed];
   const fence = /```(?:json)?\s*([\s\S]*?)```/i.exec(trimmed);
@@ -274,7 +277,7 @@ function tryParseJson(text) {
   const first = trimmed.search(/[[{]/);
   const lastO = Math.max(trimmed.lastIndexOf('}'), trimmed.lastIndexOf(']'));
   if (first >= 0 && lastO > first) candidates.push(trimmed.slice(first, lastO + 1));
-  for (const c of candidates) {
+  for (const c of strict ? [trimmed] : candidates) {
     try { return { ok: true, value: JSON.parse(c) }; } catch { /* try the next candidate */ }
   }
   return { ok: false };
@@ -285,7 +288,7 @@ function getPath(obj, path) {
     .replace(/\[(\d+)\]/g, '.$1')
     .split('.')
     .filter(Boolean)
-    .reduce((acc, k) => (acc == null ? undefined : acc[k]), obj);
+    .reduce((acc, k) => (acc != null && Object.hasOwn(acc, k) ? acc[k] : undefined), obj);
 }
 
 /**
@@ -296,24 +299,27 @@ export function match(text, cond = {}) {
   const res = evaluate(text == null ? '' : String(text), cond);
   if (cond.negate) {
     // a broken condition must never turn `true` just by being negated
-    return { ...res, ok: !res.ok && !res.error, detail: `NOT(${res.detail})` };
+    return { ...res, captures: undefined, ok: !res.ok && !res.error, detail: `NOT(${res.detail})` };
   }
   return res;
 }
 
 /** Condition group: { all:[...] }, { any:[...] }, or a plain condition. */
-export function matchGroup(text, cond = {}) {
-  if (Array.isArray(cond.all)) {
-    const parts = cond.all.map((c) => matchGroup(text, c));
-    const ok = parts.length > 0 && parts.every((p) => p.ok);
-    return { ok: cond.negate ? !ok : ok, detail: `ALL(${parts.map((p) => p.detail).join(' & ')})`, captures: mergeCaptures(parts) };
+export function matchGroup(text, cond = {}, original = text) {
+  const all = Array.isArray(cond.all);
+  if (!all && !Array.isArray(cond.any)) {
+    // Don't lowercase captures, case-sensitive literals or structured data.
+    return match(cond.caseSensitive || ['regex', 'json'].includes(cond.type) ? original : text, cond);
   }
-  if (Array.isArray(cond.any)) {
-    const parts = cond.any.map((c) => matchGroup(text, c));
-    const ok = parts.some((p) => p.ok);
-    return { ok: cond.negate ? !ok : ok, detail: `ANY(${parts.map((p) => p.detail).join(' | ')})`, captures: mergeCaptures(parts.filter((p) => p.ok)) };
-  }
-  return match(text, cond);
+  const parts = (all ? cond.all : cond.any).map(c => matchGroup(text, c, original));
+  const error = parts.length ? parts.find(p => p.error)?.error : 'empty group';
+  const hit = all ? parts.every(p => p.ok) : parts.some(p => p.ok);
+  const ok = !error && (cond.negate ? !hit : hit);
+  return {
+    ok, error,
+    detail: `${cond.negate ? 'NOT ' : ''}${all ? 'ALL' : 'ANY'}(${parts.map(p => p.detail).join(all ? ' & ' : ' | ')})`,
+    captures: ok && !cond.negate ? mergeCaptures(parts.filter(p => p.ok)) : undefined,
+  };
 }
 
 function mergeCaptures(parts) {
@@ -324,11 +330,11 @@ function mergeCaptures(parts) {
 
 /** Human-readable condition label (the edge caption in the UI). */
 export function describeCondition(cond = {}) {
-  if (Array.isArray(cond.all)) return cond.all.map(describeCondition).join(' AND ');
-  if (Array.isArray(cond.any)) return cond.any.map(describeCondition).join(' OR ');
   const n = cond.negate ? 'not: ' : '';
+  if (Array.isArray(cond.all)) return n + cond.all.map(describeCondition).join(' AND ');
+  if (Array.isArray(cond.any)) return n + cond.any.map(describeCondition).join(' OR ');
   switch (cond.type) {
-    case 'always': return 'always';
+    case 'always': return n + 'always';
     case 'contains': return `${n}contains "${cond.value}"`;
     case 'word': return `${n}word "${cond.value}"`;
     case 'equals': return `${n}= "${cond.value}"`;
@@ -336,13 +342,13 @@ export function describeCondition(cond = {}) {
     case 'endsWith': return `${n}ends with "${cond.value}"`;
     case 'anyOf': return `${n}any of (${(cond.values || String(cond.value || '').split('\n')).length})`;
     case 'allOf': return `${n}all of (${(cond.values || String(cond.value || '').split('\n')).length})`;
-    case 'regex': return `${n}/${cond.value}/${cond.flags || 'i'}`;
+    case 'regex': return `${n}/${cond.value}/${cond.flags ?? 'i'}`;
     case 'numeric':
       return cond.op === 'between'
         ? `${n}number in [${cond.min}, ${cond.max}]`
         : `${n}number ${({ eq: '=', ne: '≠', gt: '>', gte: '≥', lt: '<', lte: '≤' }[cond.op || 'eq'])} ${cond.value}`;
     case 'length': return `${n}length ${cond.min ?? 0}–${cond.max ?? '∞'}`;
-    case 'json': return `${n}json ${cond.path || ''}${cond.value ? ` = ${cond.value}` : ''}`;
+    case 'json': return `${n}json ${cond.path || ''}${cond.value != null && cond.value !== '' ? ` = ${cond.value}` : ''}`;
     case 'expr': return `${n}expr`;
     default: return cond.type || '?';
   }

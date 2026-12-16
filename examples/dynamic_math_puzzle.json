@@ -2,7 +2,7 @@
   "version": 2,
   "id": "tpl_dynamic_puzzle",
   "name": "10. Dynamic Math Puzzle & Verifier [Expert]",
-  "description": "Code Node generates dynamic random operands; LLM solves the challenge; a second Code Node verifies accuracy and calculates error margin.",
+  "description": "Generates two random operands and checks the product returned by the model.",
   "startId": "puzzle_gen",
   "nodes": {
     "puzzle_gen": {
@@ -91,7 +91,7 @@
       "type": "code",
       "title": "Verify Calculation",
       "prompt": "",
-      "code": "const nums = lastAnswer.match(/\\d+/g);\nif (!nums) return \"NO_NUMBER_FOUND\";\nconst got = Number(nums[0]);\nconst expected = Number(vars.expectedProduct);\nif (got === expected) {\n  vars.accuracy = \"100%\";\n  return \"CORRECT_SOLUTION\";\n}\nvars.errorMargin = Math.abs(got - expected);\nreturn `INCORRECT_VALUE: got ${got}, expected ${expected}`;",
+      "code": "if (!/^\\d+$/.test(lastAnswer)) return \"INVALID_NUMBER\";\nconst got = Number(lastAnswer);\nconst expected = Number(vars.expectedProduct);\nif (got === expected) {\n  vars.accuracy = \"100%\";\n  return \"CORRECT_SOLUTION\";\n}\nvars.errorMargin = Math.abs(got - expected);\nreturn `INCORRECT_VALUE: got ${got}, expected ${expected}`;",
       "timeoutMs": 5000,
       "systemPrompt": null,
       "params": null,

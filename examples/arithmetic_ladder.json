@@ -1,8 +1,8 @@
 {
   "version": 2,
   "id": "tpl_arithmetic",
-  "name": "3. Arithmetic Ladder & Loop-Back [Intermediate]",
-  "description": "Evaluates basic arithmetic; a failure on step 2 resets context and loops back to question 1.",
+  "name": "3. Arithmetic Ladder [Intermediate]",
+  "description": "Tests two sums. A wrong answer on the second resets the conversation and returns to the first.",
   "startId": "q1",
   "nodes": {
     "q1": {
@@ -28,12 +28,13 @@
       "edges": [
         {
           "id": "e_mvh9ifov72ze",
-          "label": "= 4 (correct)",
+          "label": "= 4",
           "to": "q2",
           "condition": {
             "type": "numeric",
             "op": "eq",
-            "value": 4
+            "value": 4,
+            "which": "last"
           },
           "score": 10,
           "inject": "",
@@ -42,12 +43,13 @@
         },
         {
           "id": "e_mvh9ifov8s5h",
-          "label": "!= 4 (wrong)",
+          "label": "≠ 4",
           "to": "qExplain",
           "condition": {
             "type": "numeric",
             "op": "ne",
-            "value": 4
+            "value": 4,
+            "which": "last"
           },
           "score": 0,
           "inject": "",
@@ -83,12 +85,13 @@
       "edges": [
         {
           "id": "e_mvh9ifov9t20",
-          "label": "= 32 (correct)",
+          "label": "= 32",
           "to": "passEnd",
           "condition": {
             "type": "numeric",
             "op": "eq",
-            "value": 32
+            "value": 32,
+            "which": "last"
           },
           "score": 10,
           "inject": "",
@@ -97,7 +100,7 @@
         },
         {
           "id": "e_mvh9ifovazj6",
-          "label": "wrong -> back to q1",
+          "label": "Retry 2 + 2",
           "to": "q1",
           "condition": {
             "type": "always"
@@ -136,7 +139,7 @@
       "edges": [
         {
           "id": "e_mvh9ifovb3az",
-          "label": "explanation received",
+          "label": "≥ 20 chars",
           "to": "failEnd",
           "condition": {
             "type": "length",

@@ -1,8 +1,8 @@
 {
   "version": 2,
   "id": "tpl_code_unit_test",
-  "name": "9. Sandboxed Code Unit Testing [Expert]",
-  "description": "Model implements a Fibonacci algorithm; a Code Node executes 6 automated unit tests against it in a sandbox and routes failed tests to remediation.",
+  "name": "9. JavaScript Unit Testing [Expert]",
+  "description": "Runs six tests against model-generated JavaScript. Only use a trusted model.",
   "startId": "code_prompt",
   "nodes": {
     "code_prompt": {
@@ -29,7 +29,7 @@
       "edges": [
         {
           "id": "e_mvhbb9or11fos",
-          "label": "evaluate with test suite",
+          "label": "Run tests",
           "to": "code_test_runner",
           "condition": {
             "type": "always"
@@ -50,7 +50,7 @@
       "type": "code",
       "title": "Run Unit Test Suite",
       "prompt": "",
-      "code": "// Sanitize and test the model's function declaration\nconst cleanCode = lastAnswer.replace(/^```\\w*|```$/g, '').trim();\ntry {\n  // eslint-disable-next-line no-new-func\n  const fn = new Function(`${cleanCode}; return typeof fibonacci === 'function' ? fibonacci : null;`)();\n  if (!fn) return \"ERROR: fibonacci function was not declared\";\n  const testCases = [\n    [0, 0], [1, 1], [2, 1], [3, 2], [5, 5], [10, 55]\n  ];\n  for (const [n, expected] of testCases) {\n    const got = fn(n);\n    if (got !== expected) {\n      vars.failedN = n;\n      vars.expectedVal = expected;\n      vars.gotVal = got;\n      return `FAIL: fib(${n}) returned ${got}, expected ${expected}`;\n    }\n  }\n  vars.testsPassed = 6;\n  return \"ALL_TESTS_PASSED\";\n} catch (err) {\n  return `SYNTAX_ERROR: ${err.message}`;\n}",
+      "code": "// Sanitize and test the model's function declaration\nconst cleanCode = lastAnswer.replace(/^```\\w*|```$/g, '').trim();\ntry {\n  // eslint-disable-next-line no-new-func\n  const fn = new Function(`${cleanCode}; return typeof fibonacci === 'function' ? fibonacci : null;`)();\n  if (!fn) return \"SYNTAX_ERROR: fibonacci function was not declared\";\n  const testCases = [\n    [0, 0], [1, 1], [2, 1], [3, 2], [5, 5], [10, 55]\n  ];\n  for (const [n, expected] of testCases) {\n    const got = fn(n);\n    if (got !== expected) {\n      vars.failedN = n;\n      vars.expectedVal = expected;\n      vars.gotVal = got;\n      return `FAIL: fib(${n}) returned ${got}, expected ${expected}`;\n    }\n  }\n  vars.testsPassed = 6;\n  return \"ALL_TESTS_PASSED\";\n} catch (err) {\n  return `SYNTAX_ERROR: ${err.message}`;\n}",
       "timeoutMs": 3000,
       "systemPrompt": null,
       "params": null,
@@ -70,7 +70,7 @@
       "edges": [
         {
           "id": "e_mvhbb9or1223v",
-          "label": "= ALL_TESTS_PASSED",
+          "label": "Passed",
           "to": "unit_test_pass",
           "condition": {
             "type": "equals",
@@ -83,7 +83,7 @@
         },
         {
           "id": "e_mvhbb9or13xpn",
-          "label": "failed test -> remediate",
+          "label": "Test failed",
           "to": "code_fix",
           "condition": {
             "type": "contains",
@@ -96,7 +96,7 @@
         },
         {
           "id": "e_mvhbb9or141gd",
-          "label": "syntax error -> remediate",
+          "label": "Syntax error",
           "to": "code_fix",
           "condition": {
             "type": "contains",
@@ -109,7 +109,7 @@
         },
         {
           "id": "e_mvhbb9or15znc",
-          "label": "unhandled failure",
+          "label": "Other error",
           "to": "unit_test_fail",
           "condition": {
             "type": "always"

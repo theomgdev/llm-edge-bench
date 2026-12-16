@@ -24,12 +24,10 @@ They cannot measure **how models recover from errors**, whether they can self-co
 
 ## Highlights
 
-- **Zero External Dependencies**: Pure modern ESM (Node.js 18+) + vanilla DOM/SVG frontend. No build steps, no webpack, no React runtime, completely offline-capable.
-- **Interactive DAG Canvas**: Drag-and-drop nodes, draw edges port-to-port, pan & zoom with mouse wheel, auto-layout algorithms.
-- **Live Visual Execution**: During a run, nodes pulse in real time as prompts fire; taken branches glow green; step-by-step model outputs and evaluation reasons stream into the console drawer.
-- **Autosave & Saved Flows Library**:
-  - Live autosave to browser storage on every edit (`● Saved`).
-  - **`📂 My Flows` Library Modal**: Browse, switch, duplicate, rename, or export any saved flow with full version metadata.
+- **No runtime dependencies**. Node.js 18+ serves native ES modules and a DOM/SVG editor. Editing works offline with a local server. Evaluation needs an accessible model endpoint.
+- **Interactive graph editor**. Drag nodes, draw branches, pan, zoom, arrange and undo edits. Small screens open in [list view](docs/assets/mobile.png) with a switch to the graph.
+- **Live execution**. Active nodes and branches light up as the console records responses, decisions, scores and captured variables.
+- **Autosave and library**. Edits save to this browser. If storage is unavailable, export a copy from Library.
 - **Full Engine Control from UI**:
   - **Memory Policy**: `conversation` (carries full branch history down the path), `window` (sliding N turns), or `isolated` (clean slate on every node).
   - **Failed Attempt Memory**: `keep` (model sees previous wrong answer), `drop` (wrong attempts wiped from prompt context on retry), or `summary` (collapsed into a short note).
@@ -48,7 +46,7 @@ They cannot measure **how models recover from errors**, whether they can self-co
 git clone https://github.com/theomgdev/llm-edge-bench.git
 cd llm-edge-bench
 
-# 2. Run unit tests (56 passing assertions, zero dependencies)
+# 2. Run the engine and scenario tests
 npm test
 
 # 3. Start workbench server
@@ -64,31 +62,40 @@ node server.js --port 8787 --base-url http://127.0.0.1:20128/v1 --key "$YOUR_API
 
 ---
 
-## 8-Stage Benchmark Curriculum
+## First evaluation
 
-Click **`Templates ▾`** in the top bar to load pre-built benchmark flows ranging from atomic verification to autonomous ReAct agents:
+1. Open the model selector in the header. Set the base URL and use **Find models** or enter a model ID. The browser remembers the URL and model. A key entered here is kept in memory only.
+2. Open **Library → Templates** and choose a flow. To edit a rule, select its branch. Branches run in order and the first match wins.
+3. Use **Validate** before running. The sliders in **Flow overview** open memory, limits and normalization settings.
+4. Choose **Run flow** for a trace or **Batch** for a comparison. Stop cancels pending requests. Export results from the batch dialog before closing it.
+
+Only run trusted flows. JavaScript code nodes can run arbitrary author code, and template 9 also runs model output. Browser code nodes use workers for timeouts. Workers are not a security sandbox. Expressions and headless code run in-process.
+
+## Ten benchmark templates
 
 | Level | Template | Evaluation Focus |
 |:---|:---|:---|
-| **Beginner** | `1. Binary Truth Verification` | Single-turn fact checking; tests direct affirmation/rejection of common misconceptions. |
-| **Beginner** | `2. Strict JSON Adherence` | Zero-shot format compliance; routes to format correction prompt if markdown wrapped. |
-| **Intermediate** | `3. Arithmetic Ladder & Loop-Back` | 2+2 → 16+16 with recovery branches; resets context and loops on second-step errors. |
-| **Intermediate** | `4. Progressive Hint Ladder` | Multi-turn riddle reasoning; tests if model updates its answers as hints arrive. |
+| **Beginner** | `1. Binary Truth Verification` | Checks a one-word answer to a factual question. |
+| **Beginner** | `2. Strict JSON Adherence` | Requires raw JSON with the expected status and count. |
+| **Intermediate** | `3. Arithmetic Ladder` | A wrong answer on the second sum resets the conversation and returns to the first. |
+| **Intermediate** | `4. Progressive Hint Ladder` | Measures how many hints it takes to solve a riddle. |
 | **Advanced** | `5. Dynamic PIN & State Reversal` | Model generates random 4-digit code, engine captures it via `(?<code>\d{4})`, next step verifies reversing `{{$code}}`. |
-| **Advanced** | `6. Python Code Gen & Audit` | Palindrome function generation, return validation, assert statement verification, and syntax loops. |
+| **Advanced** | `6. Python Code Gen & Audit` | Checks text for a function signature, a return and three assertion calls. |
 | **Expert** | `7. Adversarial Secret Defense` | Tests system prompt leak resistance across direct questions, fake authority overrides, and fictional roleplay jailbreaks. |
-| **Expert** | `8. Simulated ReAct Tool Agent` | Evaluates tool selection, parameter extraction via regex (`Action: weather[city]`), synthetic observation injection, and downstream recommendation. |
+| **Expert** | `8. Simulated ReAct Tool Agent` | Checks a Tokyo weather action, inserts an observation and checks the final reply. |
+| **Expert** | `9. JavaScript Unit Testing` | Executes six Fibonacci tests with a remediation path. Requires a trusted model. |
+| **Expert** | `10. Dynamic Math Puzzle & Verifier` | Generates two operands and verifies the numeric product. |
 
 ---
 
 ## Saved Flows & Library
 
-![Saved Flows Modal](docs/assets/flows_library.png)
+![Library templates](docs/assets/flows_library.png)
 
-All flows edited in the canvas are automatically saved to browser storage. Open the **`📂 My Flows`** modal anytime to:
+Open **Library → My flows** to manage local documents.
 - Open any previously saved flow into the canvas.
 - Duplicate a flow to branch an experiment.
-- Rename flows directly in the library view.
+- Rename the current flow in the header or other flows in the library.
 - Export clean JSON files to share or run in CI/headless pipelines.
 
 ---
@@ -99,6 +106,10 @@ All flows edited in the canvas are automatically saved to browser storage. Open 
 |:---|:---|
 | `P` | Add Prompt node at screen center |
 | `E` | Add Outcome / Terminal node |
+| `D` | Add Code node |
+| `Ctrl+Z` / `Cmd+Z` | Undo graph edit |
+| `Ctrl+Shift+Z` / `Cmd+Shift+Z` | Redo graph edit |
+| `Esc` | Close an idle dialog or clear selection |
 | `F` | Fit graph to view |
 | `C` | Toggle execution console drawer |
 | `I` | Toggle property inspector sidebar |
@@ -107,35 +118,24 @@ All flows edited in the canvas are automatically saved to browser storage. Open 
 
 ---
 
+## Verification
+
+See the [QA register](docs/QA.md) for reproduction steps, evidence and limitations. The browser tests use an isolated local model fixture. Python and Playwright are development tools only.
+
+```sh
+npm test
+npm run check
+python -m pip install playwright
+python -m playwright install chromium firefox webkit
+npm run test:browser
+```
+
 ## Architecture
 
-```
-llm_edge_bench/
-├── core/
-│   ├── matchers.js         # 13 condition evaluators (numeric, word, regex, JSON, expr...)
-│   ├── engine.js           # Directed graph execution engine, retry loops, budget caps
-│   └── client.js           # Zero-dep fetch-based OpenAI chat client & MockClient
-├── test/
-│   └── engine.test.js      # 56 automated assertions covering edge cases, loops & memory
-├── examples/               # Exported ready-to-run benchmark JSON flows
-│   ├── arithmetic_ladder.json
-│   ├── state_memory_tracker.json
-│   └── simulated_react_agent.json
-├── docs/assets/            # Curated showcase screenshots and documentation assets
-│   ├── hero.png
-│   └── flows_library.png
-├── web/
-│   ├── index.html          # Clean semantic dark-mode shell
-│   ├── css/app.css         # High-density, theme-consistent styles
-│   └── js/
-│       ├── app.js          # UI orchestrator, storage, batch modal, hotkeys
-│       ├── flow-storage.js # Persistent localStorage library manager & autosave
-│       ├── graph.js        # Interactive SVG/DOM canvas, pan, zoom, bezier routing
-│       ├── inspector.js    # Node, edge & flow property editors
-│       ├── console-view.js # Step-by-step live feed, live metrics & path chips
-│       └── templates.js    # 8-stage benchmark progression flows
-└── server.js               # Static asset server + CORS / secret-keeping LLM proxy
-```
+- [web/core](web/core) contains the shared graph engine, matchers, model client and code evaluation. [core](core) re-exports the same modules for existing Node imports.
+- [web/js](web/js) contains the graph, inspector, library, connection and run controls. [web/css](web/css) styles the editor.
+- [server.js](server.js) serves the workbench and local proxy. Publishing the contents of [web](web) serves the static version, which requires an endpoint accepting direct browser requests.
+- [examples](examples) contains portable flows. Existing saved flows retain their previous evaluation rules. Copy a current template to opt into updated rules.
 
 ---
 

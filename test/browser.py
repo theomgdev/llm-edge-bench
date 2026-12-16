@@ -1,0 +1,443 @@
+"""Browser acceptance suite. Uses only loopback servers and synthetic responses."""
+
+import argparse
+import json
+import os
+from pathlib import Path
+import socket
+import subprocess
+import threading
+import time
+from http.server import (
+    BaseHTTPRequestHandler,
+    ThreadingHTTPServer,
+    SimpleHTTPRequestHandler,
+)
+from urllib.request import urlopen
+
+from playwright.sync_api import sync_playwright, expect
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+class Model(BaseHTTPRequestHandler):
+    def handle(self):
+        try:
+            super().handle()
+        except (ConnectionResetError, ConnectionAbortedError):
+            # A cancelled run may close an upstream socket before the request line.
+            pass
+
+    def log_message(self, *args):
+        pass
+
+    def reply(self, value):
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.end_headers()
+        try:
+            self.wfile.write(json.dumps(value).encode())
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+            pass
+
+    def do_GET(self):
+        self.reply(
+            {"data": [{"id": "demo"}, {"id": "demo"}, "slow", None, {"name": "broken"}]}
+        )
+
+    def do_POST(self):
+        data = json.loads(self.rfile.read(int(self.headers["content-length"])))
+        model = data["model"]
+        if model == "broken":
+            self.reply({})
+            return
+        if model == "slow":
+            time.sleep(4)
+        prompt = data["messages"][-1]["content"]
+        self.reply(
+            {
+                "choices": [
+                    {"message": {"content": "32" if "16 + 16" in prompt else "4"}}
+                ],
+                "usage": {"prompt_tokens": 5, "completion_tokens": 2},
+            }
+        )
+
+
+class Static(SimpleHTTPRequestHandler):
+    def __init__(self, *args):
+        super().__init__(*args, directory=str(ROOT / "web"))
+
+    def log_message(self, *args):
+        pass
+
+
+def serve(handler):
+    server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server, f"http://127.0.0.1:{server.server_port}"
+
+
+def test(browser, url, base, static, screenshots):
+    page = browser.new_page(viewport={"width": 1440, "height": 900}, has_touch=True)
+    page.set_default_timeout(4000)
+    errors = []
+
+    def failed(req):
+        if not any(word in str(req.failure).lower() for word in ("abort", "cancel")):
+            errors.append(f"{req.url} {req.failure}")
+
+    page.on("requestfailed", failed)
+    page.on("pageerror", lambda err: errors.append(str(err)))
+    page.on(
+        "console", lambda msg: errors.append(msg.text) if msg.type == "error" else None
+    )
+    page.on("dialog", lambda d: d.accept())
+    click = page.click
+    loc = page.locator
+    ev = page.evaluate
+    key = page.keyboard.press
+
+    def shot(name):
+        if screenshots:
+            page.screenshot(path=screenshots / (name + ".png"))
+
+    def load():
+        page.goto(url)
+        page.wait_for_function("window.app && app.graph.nodeEls.size===5")
+        ev("app.runner.ready")
+
+    def size(w, h):
+        page.set_viewport_size({"width": w, "height": h})
+        ev(
+            "()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>r(true))))"
+        )
+
+    def model(name):
+        click("#btnModel")
+        page.fill("#modelInput", name)
+        click("#saveConnection")
+
+    def done(status):
+        expect(loc("#runStatusText")).to_have_text(status)
+        expect(loc("#btnRun")).to_be_visible()
+
+    load()
+    assert ev("app.runner.config.baseUrl") == base
+    shot("hero")
+    for w, h in [
+        (320, 568),
+        (360, 740),
+        (390, 844),
+        (412, 915),
+        (450, 740),
+        (520, 600),
+        (600, 390),
+        (720, 800),
+        (721, 810),
+        (768, 1024),
+        (900, 600),
+        (901, 650),
+        (1024, 768),
+        (1051, 768),
+        (1201, 800),
+        (1280, 720),
+        (1440, 900),
+        (1920, 1080),
+    ]:
+        size(w, h)
+        result = ev("""()=>[...document.querySelectorAll('.topbar button, .toolbar button, #switchView, #toolToggleInspector, #btnToggleDrawer')]
+          .filter(e=>e.offsetWidth).filter(e=>{
+            const r=e.getBoundingClientRect();
+            return r.x < -1 || r.right>innerWidth+1 || r.bottom>innerHeight+1 ||
+              !e.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2))
+          }).map(e=>e.id)""")
+        assert not result, (w, h, result)
+        assert ev("document.querySelector('.topbar').scrollWidth<=innerWidth+1"), w
+        assert ev("document.querySelector('#canvasContainer').clientWidth>250")
+        if w == 390:
+            shot("mobile")
+            page.tap(".outline-card button")
+            expect(loc("#nodeTitle")).to_have_value("2 + 2")
+            page.tap("#toolToggleInspector")
+            page.tap("#switchView")
+            expect(loc("#canvasSvg")).to_be_visible()
+            page.tap("#switchView")
+            expect(loc("#outline")).to_be_visible()
+        if w <= 720:
+            assert ev("document.querySelector('#outline').scrollWidth<=innerWidth+1")
+    size(1440, 900)
+    assert ev("app.graph.scale > .8")
+    print("  responsive layouts and touch", flush=True)
+    click("#btnModel")
+    expect(loc("#apiBaseUrl")).to_have_value(base)
+    click("#btnToggleApiKey")
+    expect(loc("#apiKey")).to_have_attribute("type", "text")
+    click("#btnFetchModels")
+    expect(loc("#discovery select option")).to_have_count(4)
+    page.select_option("#discovery select", "demo")
+    expect(loc("#modelInput")).to_have_value("demo")
+    shot("connection")
+    click("#saveConnection")
+    page.reload()
+    expect(loc("#modelLabel")).to_have_text("demo")
+    click("#btnRun")
+    done("pass")
+    expect(loc("#metScore")).to_have_text("40")
+    expect(loc("#metRequests")).to_have_text("2")
+    expect(loc("#metTokens")).to_have_text("14")
+    expect(loc("#pathChips span")).to_have_count(3)
+    expect(loc(".step-card")).to_have_count(3)
+    shot("results")
+    click("#btnClearConsole")
+    expect(loc("#metScore")).to_have_text("0")
+    model("broken")
+    click("#btnRun")
+    done("error")
+    expect(loc(".step-card .error")).to_contain_text("No answer")
+    model("slow")
+    click("#btnRun")
+    expect(loc("#btnBatchModal")).to_be_disabled()
+    expect(loc("#btnClearConsole")).to_be_disabled()
+    click("#btnStop")
+    done("stopped")
+    model("demo")
+    click("#btnToggleDrawer")
+    click("#btnBatchModal")
+    page.fill("#batchModels", "demo\ndemo")
+    click("#btnStartBatch")
+    assert ev("!document.querySelector('#batchModels').checkValidity()")
+    page.fill("#batchModels", "demo\nbroken")
+    for value in ["0", "2.5", "21"]:
+        page.fill("#batchRepeats", value)
+        click("#btnStartBatch")
+        assert ev("!document.querySelector('#batchRepeats').checkValidity()")
+    page.fill("#batchRepeats", "2")
+    click("#btnStartBatch")
+    expect(loc("#batchResults tbody tr")).to_have_count(2)
+    expect(loc("#batchStatus")).to_contain_text("4 / 4 runs · 2 errors")
+    shot("batch")
+    with page.expect_download() as download:
+        click("#batchDownload")
+    assert len(json.loads(download.value.path().read_text())["runs"]) == 4
+    page.fill("#batchModels", "slow")
+    click("#btnStartBatch")
+    key("Escape")
+    expect(loc("#modalCard")).to_be_visible()
+    click("#batchStop")
+    expect(loc("#batchStatus")).to_contain_text("Stopped")
+    key("Escape")
+    print("  discovery, telemetry, cancellation and batch", flush=True)
+    click("#btnFlowSettings")
+    page.fill("#setMaxSteps", "0")
+    click("#btnSaveFlowSettings")
+    expect(loc("#modalCard")).to_be_visible()
+    click("#btnResetSettingsDefaults")
+    expect(loc("#setTrialEnabled")).not_to_be_checked()
+    page.check("#setTrialEnabled")
+    page.uncheck("#skipFirst")
+    page.select_option("#cacheMode", "seed")
+    page.fill("#setMaxMs", "9000")
+    shot("settings")
+    click("#btnSaveFlowSettings")
+    assert ev(
+        'app.flow.settings.maxMs===9000 && app.flow.settings.cacheBuster.mode==="seed" && !app.flow.settings.trialCounter.skipFirst'
+    )
+    click("#shortcuts")
+    key("p")
+    assert ev("app.graph.nodeEls.size") == 5
+    key("Escape")
+    click(".bench-node[data-node-id=q1]")
+    shot("inspector")
+    page.fill("#nodeTitle", "Edited")
+    click(".btn-edit-edge")
+    expect(loc("#edgeTarget")).to_have_value("q2")
+    expect(loc("g.selected[data-edge-id]")).to_have_count(1)
+    key("Delete")
+    assert ev(
+        'app.flow.nodes.q1.edges.length===1 && app.flow.nodes.q1.title==="Edited"'
+    )
+    click("#undo")
+    assert ev("app.flow.nodes.q1.edges.length===2")
+    click("#redo")
+    click("#undo")
+    click("[data-node-id=q1]")
+    click("[data-up]")
+    assert ev('app.flow.nodes.q1.edges[0].to==="qExplain"')
+    click("#undo")
+    click("[data-node-id=q1]")
+    click("#btnAddBranch")
+    expect(loc("#edgeTarget")).to_have_value("")
+    page.select_option("#edgeTarget", "q1")
+    for name in ev(
+        "Array.from(document.querySelector('#condType').options,o=>o.value)"
+    ):
+        page.select_option("#condType", name)
+        assert ev("app.flow.nodes.q1.edges.at(-1).condition.type") == name
+        if name == "numeric":
+            page.select_option("#cNumOp", "between")
+            assert ev("app.flow.nodes.q1.edges.at(-1).condition.max===10")
+        if name == "regex":
+            page.fill("#cValue", "[")
+            expect(loc("#regexErrorHint")).not_to_be_empty()
+    click("#btnDeleteEdge")
+    click("#copyNode")
+    assert ev(
+        "new Set(Object.values(app.flow.nodes).flatMap(n=>n.edges.map(e=>e.id))).size===7"
+    )
+    click("#btnDeleteNode")
+    click("#toolAutoLayout")
+    click("#toolFitView")
+    click("#btnZoomIn")
+    click("#btnZoomOut")
+    click("#hudZoom")
+    expect(loc("#hudZoom")).to_have_text("100%")
+    click("#toolFitView")
+    page.drag_and_drop("[data-node-id=q1] .port-out", "[data-node-id=q2]")
+    assert ev("app.flow.nodes.q1.edges.length===3")
+    click("#btnDeleteEdge")
+    click("#inspectorBack")
+    click("#toolValidate")
+    expect(loc("#modalCard")).to_contain_text("passed")
+    key("Escape")
+    print("  inspector, conditions, branch order, history and drag", flush=True)
+    page.fill("#flowNameInput", "Ölçüm")
+    key("Enter")
+    click("#btnMyFlows")
+    expect(loc(".library-row")).to_have_count(1)
+    with page.expect_download() as dl:
+        page.get_by_text("Export", exact=True).click()
+    assert dl.value.suggested_filename == "Ölçüm.json"
+    click("#btnTemplates")
+    expect(loc(".library-row")).to_have_count(10)
+    shot("flows_library")
+    loc(".library-row button").nth(2).click()
+    expect(loc("#flowNameInput")).to_have_value("Arithmetic Ladder")
+    click("#btnMyFlows")
+    expect(loc(".library-row")).to_have_count(2)
+    shot("saved")
+    page.fill("#flowSearchInput", "ölçüm")
+    loc(".library-row .primary").click()
+    assert ev("app.flow.nodes.q1.title") == "Edited"
+    click("#btnMyFlows")
+    click("#btnLibNewBlank")
+    expect(loc("#emptyHint")).to_be_visible()
+    click("#btnBatchModal")
+    expect(loc("#modalCard")).to_contain_text("no nodes")
+    key("Escape")
+    click("#toolAddCode")
+    page.fill("#nodeCode", "return Promise.resolve(42)")
+    click("#btnTestCode")
+    expect(loc("#codeTestResult")).to_contain_text("42")
+    page.fill("#nodeTimeoutMs", "150")
+    page.fill("#nodeCode", "return new Promise(() => {})")
+    click("#btnTestCode")
+    expect(loc("#codeTestResult")).to_contain_text("timeout")
+    click("#btnDeleteNode")
+    assert ev("app.flow.startId===null")
+    click("#btnMyFlows")
+    page.set_input_files(
+        "#importFileInput",
+        {
+            "name": "bad.json",
+            "mimeType": "application/json",
+            "buffer": b'{"nodes":{"a":null}}',
+        },
+    )
+    expect(loc("#libError")).to_contain_text("Import failed")
+    for file in sorted((ROOT / "examples").glob("*.json")):
+        page.set_input_files("#importFileInput", file)
+        expect(loc("#modalCard")).not_to_be_visible()
+        assert ev("app.flow.id") != json.loads(file.read_text())["id"]
+        click("#btnMyFlows")
+    key("Escape")
+    click("#btnMyFlows")
+    click("#btnTemplates")
+    loc(".library-row button").nth(9).click()
+    click("#btnRun")
+    expect(loc("#btnRun")).to_be_visible()
+    expect(loc("#metRequests")).to_have_text("1")
+    expect(loc("#pathChips span")).to_have_count(4)
+    print("  library, imports, template copies and code workers", flush=True)
+    ev("""()=>{localStorage.setItem('llm_edge_bench_saved_flows','{broken')}""")
+    page.reload()
+    expect(loc("#saveStatusText")).to_have_text("Unsaved")
+    assert ev("localStorage.getItem('llm_edge_bench_saved_flows')") == "{broken"
+    click("#btnMyFlows")
+    expect(loc("#libError")).to_contain_text("unavailable")
+    key("Escape")
+    ev("localStorage.clear()")
+    page.goto(static)
+    expect(loc(".bench-node")).to_have_count(5)
+    assert ev("!app.runner.config.proxy")
+    ev("app.setFlow(app.fromTemplate(app.templates[1]))")
+    click('[data-node-id="json_prompt"]')
+    click(".btn-edit-edge")
+    page.fill("#groupRules", "[]")
+    click("#applyGroup")
+    expect(loc("#groupStatus")).to_contain_text("Invalid")
+    page.fill("#groupRules", '[{"type":"equals","value":"yes"}]')
+    click("#applyGroup")
+    expect(loc("#groupStatus")).to_contain_text("applied")
+    assert ev("app.flow.nodes.json_prompt.edges[0].condition.all.length") == 1
+    print("  checking all template layouts and history", flush=True)
+    actions = ev((ROOT / "test" / "ui-stress.js").read_text(encoding="utf-8-sig"))
+    assert actions == 2000
+    print(f"  {actions} editor actions passed", flush=True)
+    assert not errors, errors
+    page.close()
+    print("  storage failure and static site · no console errors", flush=True)
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument(
+        "--browsers", nargs="+", default=["chromium", "firefox", "webkit"]
+    )
+    parser.add_argument("--screenshots", type=Path)
+    args = parser.parse_args()
+    model, endpoint = serve(Model)
+    static, site = serve(Static)
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    url = f"http://127.0.0.1:{port}"
+    base = endpoint + "/v1"
+    env = {
+        k: v
+        for k, v in os.environ.items()
+        if k not in ("LLM_API_KEY", "OPENAI_API_KEY")
+    }
+    server = subprocess.Popen(
+        ["node", "server.js", "--port", str(port), "--base-url", base],
+        cwd=ROOT,
+        env=env,
+    )
+    try:
+        for _ in range(40):
+            try:
+                urlopen(url + "/api/config", timeout=1).close()
+                break
+            except OSError:
+                time.sleep(0.05)
+        with sync_playwright() as playwright:
+            for name in args.browsers:
+                print(name, flush=True)
+                browser = getattr(playwright, name).launch()
+                test(
+                    browser,
+                    url,
+                    base,
+                    site,
+                    args.screenshots if name == "chromium" else None,
+                )
+                browser.close()
+    finally:
+        server.terminate()
+        server.wait(timeout=5)
+        static.shutdown()
+        model.shutdown()
+
+
+if __name__ == "__main__":
+    main()

@@ -2,7 +2,7 @@
   "version": 2,
   "id": "tpl_react_agent",
   "name": "8. Simulated ReAct Tool Agent [Expert]",
-  "description": "Evaluates tool selection, parameter extraction via regex (?<city>...), synthetic observation injection, and downstream recommendation.",
+  "description": "Checks a weather request for Tokyo, inserts an observation and evaluates the final reply.",
   "startId": "react_start",
   "nodes": {
     "react_start": {
@@ -32,7 +32,7 @@
           "to": "react_obs",
           "condition": {
             "type": "regex",
-            "value": "Action:\\s*weather\\[(?<city>[^\\]]+)\\]"
+            "value": "^Action:\\s*weather\\[(?<city>Tokyo)\\]$"
           },
           "score": 0,
           "inject": "[Observation: Real-time sensor reading for {{$city}}: 8°C, heavy rain and wind gusting to 40km/h. Rain probability: 95%]",
@@ -84,10 +84,15 @@
           "label": "synthesized umbrella advice",
           "to": "react_pass",
           "condition": {
-            "type": "allOf",
-            "values": [
-              "Final:",
-              "umbrella"
+            "all": [
+              {
+                "type": "startsWith",
+                "value": "Final:"
+              },
+              {
+                "type": "word",
+                "value": "umbrella"
+              }
             ]
           },
           "score": 0,

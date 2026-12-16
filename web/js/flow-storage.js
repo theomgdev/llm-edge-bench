@@ -1,165 +1,134 @@
-/**
- * flow-storage.js — persistent browser storage and library manager for flows.
- * Handles autosave, flow versioning, listing, duplication, and backups in localStorage.
- */
+import { createFlow, createNode, createEdge, NODE_TYPES } from '../core/engine.js';
 
-const STORAGE_SAVED_KEY = 'llm_edge_bench_saved_flows';
-const STORAGE_CURRENT_KEY = 'llm_edge_bench_current_flow';
+const SAVED = 'llm_edge_bench_saved_flows';
+const CURRENT = 'llm_edge_bench_current_flow';
+const record = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
+const ensure = (ok, message) => {
+  if (!ok) throw new Error(message);
+};
 
-/**
- * Reads the full dictionary of saved flows.
- * @returns {Record<string, { flow: any, createdAt: number, updatedAt: number }>}
- */
-function readStorage() {
-  try {
-    const raw = localStorage.getItem(STORAGE_SAVED_KEY);
-    return raw ? JSON.parse(raw) : {};
-  } catch (err) {
-    console.error('Failed to read saved flows from localStorage:', err);
-    return {};
+function readLibrary() {
+  const raw = localStorage.getItem(SAVED);
+  const data = raw === null ? {} : JSON.parse(raw);
+  ensure(record(data), 'Unreadable library');
+  return data;
+}
+
+function checkShape(c) {
+  ensure(record(c), 'Expected a branch condition.');
+  for (const key of ['all', 'any', 'values']) {
+    if (c[key] == null) continue;
+    ensure(Array.isArray(c[key]), `Expected a list for ${key}.`);
+    if (key !== 'values') c[key].forEach(checkShape);
   }
 }
 
-/**
- * Writes the full dictionary of saved flows to localStorage.
- * @param {Record<string, { flow: any, createdAt: number, updatedAt: number }>} dict
- */
-function writeStorage(dict) {
+// Recover incomplete legacy drafts without forcing them to pass run validation.
+export function prepareFlow(data, asCopy = false) {
+  ensure(record(data?.nodes), 'Expected a flow with a nodes object.');
+  ensure(data.settings == null || record(data.settings), 'Invalid flow settings.');
+  const flow = createFlow({ ...data, nodes: {}, id: asCopy ? undefined : data.id });
+  ensure(
+    typeof flow.id === 'string' && (!flow.startId || typeof flow.startId === 'string'),
+    'Invalid flow or start ID.',
+  );
+  ensure(
+    typeof flow.name === 'string' && typeof flow.description === 'string',
+    'Invalid name or description.',
+  );
+  flow.name = flow.name.trim() || 'Untitled flow';
+  const used = new Set();
+  for (const [index, [id, raw]] of Object.entries(data.nodes).entries()) {
+    ensure(id && record(raw) && (!raw.id || raw.id === id), `Invalid node ID at position ${index + 1}.`);
+    ensure(NODE_TYPES.includes(raw.type ?? 'prompt'), `Unknown node type at ${id}.`);
+    for (const key of ['fallbackTarget', 'onExhaustedTarget'])
+      ensure(raw[key] == null || typeof raw[key] === 'string', 'Invalid target.');
+    ensure(Array.isArray(raw.edges ?? []), `Invalid branches at ${id}.`);
+    const edges = (raw.edges ?? []).map((e) => {
+      ensure(record(e), `Malformed branch at ${id}.`);
+      ensure(e.to == null || typeof e.to === 'string', 'Invalid branch target.');
+      if (e.condition != null) checkShape(e.condition);
+      const edge = createEdge(e);
+      ensure(typeof edge.id === 'string' && !used.has(edge.id), 'Duplicate or invalid branch ID.');
+      used.add(edge.id);
+      edge.label = String(edge.label ?? '');
+      return edge;
+    });
+    const node = { ...createNode({ id, type: raw.type }), ...raw, id, type: raw.type ?? 'prompt', edges };
+    if (![node.ui?.x, node.ui?.y].every(Number.isFinite) || !raw.ui) {
+      node.ui = { x: (index % 3) * 420, y: Math.floor(index / 3) * 210 };
+    }
+    for (const field of ['title', 'prompt', 'code', 'outcome']) {
+      ensure(node[field] == null || typeof node[field] === 'string', `Invalid ${field} at ${id}.`);
+    }
+    Object.defineProperty(flow.nodes, id, {
+      value: node,
+      enumerable: true,
+      writable: true,
+      configurable: true,
+    });
+  }
+  return flow;
+}
+
+export function listSavedFlows() {
+  const flows = [];
+  let skipped = 0;
+  for (const [id, entry] of Object.entries(readLibrary())) {
+    try {
+      const flow = prepareFlow(entry.flow);
+      ensure(flow.id === id, 'Invalid library entry');
+      flows.push({ flow, updatedAt: entry.updatedAt || 0 });
+    } catch {
+      skipped++;
+    }
+  }
+  return { flows: flows.sort((a, b) => b.updatedAt - a.updatedAt), skipped };
+}
+
+export function getCurrentSavedFlow() {
+  const data = readLibrary();
+  let current;
   try {
-    localStorage.setItem(STORAGE_SAVED_KEY, JSON.stringify(dict));
+    current = JSON.parse(localStorage.getItem(CURRENT) || 'null');
+  } catch {
+    /* Library can still be recovered. */
+  }
+  if (current?.id && data[current.id]?.flow) {
+    try {
+      return prepareFlow(data[current.id].flow);
+    } catch {
+      /* try another draft */
+    }
+  } else if (current?.nodes) {
+    try {
+      return prepareFlow(current);
+    } catch {
+      /* recover the latest usable flow */
+    }
+  }
+  return listSavedFlows().flows[0]?.flow;
+}
+
+export function saveFlow(flow, current = true) {
+  try {
+    const dict = readLibrary();
+    const now = Date.now();
+    const entry = dict[flow.id];
+    if (JSON.stringify(entry?.flow) !== JSON.stringify(flow)) {
+      dict[flow.id] = { flow, createdAt: entry?.createdAt || now, updatedAt: now };
+      localStorage.setItem(SAVED, JSON.stringify(dict));
+    }
+    if (current) localStorage.setItem(CURRENT, JSON.stringify({ id: flow.id }));
     return true;
-  } catch (err) {
-    console.error('Failed to write saved flows to localStorage:', err);
+  } catch {
     return false;
   }
 }
 
-/**
- * Returns metadata list of all saved flows, sorted by updatedAt descending.
- * @returns {Array<{ id: string, name: string, description: string, nodeCount: number, edgeCount: number, startId: string, createdAt: number, updatedAt: number, flow: any }>}
- */
-export function listSavedFlows() {
-  const dict = readStorage();
-  const list = Object.values(dict).map((entry) => {
-    const flow = entry.flow || {};
-    const nodes = flow.nodes || {};
-    const nodeIds = Object.keys(nodes);
-    let edgeCount = 0;
-    for (const n of Object.values(nodes)) {
-      edgeCount += (n.edges || []).length;
-    }
-    return {
-      id: flow.id,
-      name: flow.name || 'Untitled Flow',
-      description: flow.description || '',
-      nodeCount: nodeIds.length,
-      edgeCount,
-      startId: flow.startId || null,
-      createdAt: entry.createdAt || Date.now(),
-      updatedAt: entry.updatedAt || Date.now(),
-      flow,
-    };
-  });
-
-  return list.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
-}
-
-/**
- * Gets a specific flow by ID.
- * @param {string} id
- * @returns {any | null}
- */
-export function getSavedFlow(id) {
-  if (!id) return null;
-  const dict = readStorage();
-  return dict[id]?.flow || null;
-}
-
-/**
- * Saves a flow to storage (creating or updating).
- * Also mirrors it to STORAGE_CURRENT_KEY if isCurrent is true.
- * @param {any} flow
- * @param {boolean} [isCurrent=true]
- */
-export function saveFlow(flow, isCurrent = true) {
-  if (!flow || !flow.id) return false;
-  const dict = readStorage();
-  const now = Date.now();
-  const existing = dict[flow.id];
-
-  dict[flow.id] = {
-    flow,
-    createdAt: existing?.createdAt || now,
-    updatedAt: now,
-  };
-
-  const ok = writeStorage(dict);
-  if (isCurrent) {
-    try {
-      localStorage.setItem(STORAGE_CURRENT_KEY, JSON.stringify(flow));
-    } catch { /* quota exceeded */ }
-  }
-  return ok;
-}
-
-/**
- * Deletes a flow from storage by ID.
- * @param {string} id
- */
 export function deleteSavedFlow(id) {
-  if (!id) return false;
-  const dict = readStorage();
-  if (dict[id]) {
-    delete dict[id];
-    writeStorage(dict);
-    return true;
-  }
-  return false;
-}
-
-/**
- * Duplicates an existing flow, assigns a new ID and '(Copy)' suffix.
- * @param {any} flow
- * @returns {any} cloned flow
- */
-export function duplicateSavedFlow(flow) {
-  if (!flow) return null;
-  const clone = JSON.parse(JSON.stringify(flow));
-  clone.id = `flow_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
-  clone.name = `${flow.name || 'Flow'} (Copy)`;
-  saveFlow(clone, true);
-  return clone;
-}
-
-/**
- * Reads the currently active flow from localStorage.
- * @returns {any | null}
- */
-export function getCurrentSavedFlow() {
-  try {
-    const raw = localStorage.getItem(STORAGE_CURRENT_KEY);
-    return raw ? JSON.parse(raw) : null;
-  } catch {
-    return null;
-  }
-}
-
-/**
- * Initializes storage with default templates if the saved flows library is empty.
- * @param {Array<any>} templates
- */
-export function initStorageWithTemplates(templates = []) {
-  const dict = readStorage();
-  if (Object.keys(dict).length === 0 && templates.length > 0) {
-    const now = Date.now();
-    for (let i = 0; i < templates.length; i++) {
-      const tpl = templates[i];
-      dict[tpl.id] = {
-        flow: tpl,
-        createdAt: now - (templates.length - i) * 60000,
-        updatedAt: now - (templates.length - i) * 60000,
-      };
-    }
-    writeStorage(dict);
-  }
+  const dict = readLibrary();
+  ensure(Object.hasOwn(dict, id), 'Flow no longer exists.');
+  delete dict[id];
+  localStorage.setItem(SAVED, JSON.stringify(dict));
 }

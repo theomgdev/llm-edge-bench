@@ -1,0 +1,72 @@
+import { CONDITION_TYPES, NUMERIC_OPS, NUMERIC_WHICH } from './matchers.js';
+
+const numeric = (v) =>
+  ['number', 'string'].includes(typeof v) && String(v).trim() && Number.isFinite(Number(v));
+const positive = (v) => Number.isSafeInteger(v) && v > 0;
+
+export function checkLimits(settings, errors) {
+  for (const key of ['maxSteps', 'maxMs', 'defaultMaxAttempts', 'historyTurns']) {
+    if (settings[key] != null && !positive(settings[key])) errors.push(`${key} must be a positive integer.`);
+  }
+}
+
+export function checkNode(n, error) {
+  if (!['prompt', 'code', 'end'].includes(n.type ?? 'prompt')) error('Unknown node type.');
+  if (n.maxAttempts != null && !positive(n.maxAttempts)) error('Attempts must be a positive integer.');
+  if (n.type === 'code' && n.timeoutMs != null && !positive(n.timeoutMs)) error('Invalid timeout.');
+  if (n.score != null && !numeric(n.score)) error('Invalid score.');
+  if (n.type === 'end' && n.edges?.length) error('Outcome nodes cannot have outgoing branches.');
+}
+
+export function checkCondition(c, error) {
+  if (!c || typeof c !== 'object') return error('Missing condition.');
+  if (c.all || c.any) {
+    const group = c.all || c.any;
+    if (!Array.isArray(group) || !group.length || (c.all && c.any)) return error('Invalid condition group.');
+    for (const item of group) checkCondition(item, error);
+    return;
+  }
+  if (!CONDITION_TYPES.some((t) => t.id === c.type)) return error('Unknown condition.');
+  const value = String(c.value ?? '');
+  if (['contains', 'word', 'startsWith', 'endsWith', 'regex', 'expr'].includes(c.type) && !value.trim())
+    error('Empty match value.');
+  if (['anyOf', 'allOf'].includes(c.type)) {
+    const items = c.values ?? value.split('\n');
+    if (!Array.isArray(items) || !items.some((v) => String(v).trim())) error('Enter at least one match.');
+  }
+  if (c.type === 'regex') {
+    try {
+      new RegExp(value, c.flags ?? 'i');
+    } catch (e) {
+      error(`Invalid regex: ${e.message}`);
+    }
+  }
+  if (c.type === 'expr') {
+    try {
+      new Function(
+        'text',
+        'numbers',
+        'vars',
+        `"use strict"; return (${value.replace(/\{\{[^}]+\}\}/g, '0')});`,
+      );
+    } catch (e) {
+      error(`Invalid expression: ${e.message}`);
+    }
+  }
+  if (c.type === 'numeric') {
+    if (!NUMERIC_OPS.some((o) => o.id === (c.op ?? 'eq'))) error('Unknown comparison.');
+    if (!NUMERIC_WHICH.some((o) => o.id === (c.which ?? 'any'))) error('Unknown number selection.');
+    if (c.tolerance != null && (!numeric(c.tolerance) || c.tolerance < 0)) error('Invalid tolerance.');
+    if (c.op === 'between') {
+      if (!numeric(c.min) || !numeric(c.max) || Number(c.min) > Number(c.max))
+        error('Invalid numeric range.');
+    } else if (!numeric(c.value) && !value.includes('{{')) error('Enter a number.');
+  }
+  if (c.type === 'length') {
+    if (
+      [c.min, c.max].some((n) => n != null && (!Number.isInteger(+n) || n < 0)) ||
+      (c.min != null && c.max != null && +c.min > +c.max)
+    )
+      error('Invalid length range.');
+  }
+}
