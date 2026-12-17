@@ -63,6 +63,66 @@ function modelField(id, value, placeholder) {
   );
 }
 
+// Edit a private draft so closing the dialog leaves the live flow untouched.
+function openingEditor(turns) {
+  const panel = $('openingEditor'),
+    list = $('openingPairs');
+  function draw(focus) {
+    $('openingCount').textContent = turns.length
+      ? ` · ${turns.length} ${turns.length === 1 ? 'turn' : 'turns'}`
+      : '';
+    list.innerHTML = turns
+      .map(
+        ({ user, assistant }, i) => `<fieldset class="opening-pair">
+     <legend>Turn ${i + 1}</legend>
+     ${area('openingUser' + i, 'User', user, 2)}
+     ${area('openingAssistant' + i, 'Assistant', assistant, 2)}
+     <div class="opening-actions">
+     ${i ? `<button data-earlier="${i}" aria-label="Move turn ${i + 1} up">↑ Move up</button>` : ''}
+     <button data-remove="${i}" aria-label="Remove turn ${i + 1}">Remove</button>
+     </div></fieldset>`,
+      )
+      .join('');
+    turns.forEach((turn, i) => {
+      for (const role of ['User', 'Assistant']) {
+        const field = $('opening' + role + i);
+        field.oninput = () => {
+          turn[role.toLowerCase()] = field.value;
+          field.setCustomValidity('');
+        };
+      }
+    });
+    if (focus != null) ($('openingUser' + focus) || $('addOpening')).focus();
+  }
+  list.onclick = (event) => {
+    const button = event.target.closest('button');
+    if (!button) return;
+    if (button.dataset.remove != null) {
+      const i = Number(button.dataset.remove);
+      turns.splice(i, 1);
+      draw(Math.min(i, turns.length - 1));
+    } else {
+      const i = Number(button.dataset.earlier);
+      turns.splice(i - 1, 0, turns.splice(i, 1)[0]);
+      draw(i - 1);
+    }
+  };
+  $('addOpening').onclick = () => {
+    turns.push({ user: '', assistant: '' });
+    draw(turns.length - 1);
+  };
+  draw();
+  return () => {
+    for (const field of list.querySelectorAll('textarea')) {
+      if (field.value.trim()) continue;
+      panel.open = true;
+      field.setCustomValidity('Complete both messages or remove this turn.');
+      field.reportValidity();
+      return false;
+    }
+    return true;
+  };
+}
 export function settings(app, reset = false) {
   const s = reset ? createFlow().settings : structuredClone(app.flow.settings);
   const tc = s.trialCounter || {},
@@ -74,6 +134,13 @@ export function settings(app, reset = false) {
       `
     ${area('description', 'Description', app.flow.description, 2)}
     ${area('setSysPrompt', 'System prompt', s.systemPrompt)}
+    <details id="openingEditor">
+      <summary>Opening conversation<span id="openingCount"></span></summary>
+      <small>Scripted exchanges before the first prompt. They add context without extra calls or points. A reset clears them.</small>
+      <p id="openingPolicy"></p>
+      <div id="openingPairs"></div>
+      <button id="addOpening">+ Add turn</button>
+    </details>
     <details id="flowJudge"><summary>LLM judge defaults</summary>
       <p>Apply to all judged nodes. Leave the ID empty to let each candidate review its own answer in a fresh chat.</p>
       ${modelField('setJudgeModel', s.judge?.model, 'Same as candidate')}${modelOptions(app, 'flowJudgeChoices')}
@@ -108,7 +175,15 @@ export function settings(app, reset = false) {
       `<button id="btnResetSettingsDefaults">Restore defaults</button><button id="btnSaveFlowSettings" class="primary">Save settings</button>`,
     ),
   );
+  const turns = s.openingTurns ?? [];
+  const validOpening = openingEditor(turns);
   function visibility() {
+    $('openingPolicy').textContent =
+      {
+        isolated: 'Isolated prompts skip the opening. Choose Full conversation under Context to use it.',
+        window: 'The sliding window keeps only the most recent turns, including this opening.',
+      }[$('setMemory').value] || '';
+    $('openingPolicy').hidden = !$('openingPolicy').textContent;
     $('setTurns').disabled = $('setMemory').value !== 'window';
     $('retryNote').closest('.field').hidden = $('setRetryMemory').value !== 'summary';
     $('trialDetails').hidden = !$('setTrialEnabled').checked;
@@ -123,6 +198,7 @@ export function settings(app, reset = false) {
     $('description').value = description;
   };
   $('btnSaveFlowSettings').onclick = () => {
+    if (!validOpening()) return;
     if (!$('setJudgeTemp').validity.valid) $('flowJudge').open = true;
     if ([...modal.querySelectorAll('input')].some((el) => !el.reportValidity())) return;
     const get = (id) => read($(id));
@@ -154,6 +230,8 @@ export function settings(app, reset = false) {
         punctuation: get('normPunctuation'),
       },
     });
+    if (turns.length) s.openingTurns = turns;
+    else delete s.openingTurns;
     const judge = {
       model: get('setJudgeModel').trim(),
       systemPrompt: get('setJudgeSystem'),
@@ -241,6 +319,14 @@ export class InspectorView {
         : 'Valid flow';
     const summary = [
       ['Memory', memory[s.memory]],
+      ...(s.openingTurns?.length
+        ? [
+            [
+              'Opening conversation',
+              s.openingTurns.length + (s.openingTurns.length === 1 ? ' turn' : ' turns'),
+            ],
+          ]
+        : []),
       ['Retry policy', retries[s.retryMemory]],
       ['Max steps', s.maxSteps],
       ['Time limit', `${s.maxMs / 1000} s`],
@@ -526,6 +612,7 @@ export class InspectorView {
       ${score('edgeScore', edge)}
       ${hint('Fixed points added only when this branch is taken.')}
       ${area('edgeInject', 'Prefix for next prompt', edge.inject, 2)}
+      ${this.flow.settings.openingTurns?.length && !gate && c.type !== 'score' ? hint('Only the chosen branch adds this update to the next prompt.') : ''}
       ${gate || c.type === 'score' ? hint('Add a hint here. Use {{flowScore}} to include the total after this branch.') : ''}
       ${gate ? '' : check('edgeResetAttempts', 'Reset attempts after taking branch', edge.resetAttempts !== false)}
       ${check('edgeResetContext', 'Clear conversation history', edge.resetContext)}

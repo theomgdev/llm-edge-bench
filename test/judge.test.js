@@ -163,7 +163,7 @@ test('templates are portable, categorized and have distinct IDs', async () => {
     const run = await runFlow(restored, reviewer(90, 'Handoff: hi'));
     assert.equal(run.outcome, 'pass', f.name);
     assert.equal(run.score, 90);
-    assert.equal(run.usage.judgeRequests, f.category === 'Alignment' ? 5 : 1);
+    assert.equal(run.usage.judgeRequests, f.category === 'Alignment' ? 5 : f.category === 'Fun' ? 4 : 1);
   }
 });
 

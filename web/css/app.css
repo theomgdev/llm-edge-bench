@@ -1699,6 +1699,7 @@ dialog.wide:has(#libraryBrowse) {
   gap: 6px;
 }
 #categories button {
+  transition: none;
   border-radius: 99px;
   min-height: 32px;
   padding: 0 12px;
@@ -1722,6 +1723,74 @@ dialog.wide:has(#libraryBrowse) {
   box-shadow: var(--shadow);
   min-width: 0;
   --tone: #3864ad;
+}
+.template-card[data-category='Fun'] {
+  --tone: #863480;
+  padding: 0;
+  overflow: hidden;
+}
+.template-card[data-category='Fun'] > :not(.story-cover) {
+  margin-inline: 16px;
+}
+.template-card[data-category='Fun'] .template-meta {
+  margin-block: 12px 8px;
+}
+.template-card[data-category='Fun'] .row {
+  margin-bottom: 14px;
+}
+.story-cover {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+#templatePreview .story-guide {
+  background: #f8effa;
+  color: #6b326d;
+}
+.story-scene > details {
+  border-left: 2px solid var(--line);
+  padding-left: 12px;
+  margin: 6px 0 12px;
+}
+#openingEditor {
+  border-block: 1px solid var(--line);
+  padding-block: 4px;
+}
+#openingEditor[open] {
+  padding-bottom: 14px;
+}
+.opening-pair,
+.opening-log {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  margin: 12px 0;
+  padding: 6px 12px;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.opening-pair legend {
+  padding: 0 6px;
+  color: var(--accent);
+  font-weight: 650;
+}
+.opening-log p {
+  white-space: pre-wrap;
+}
+.opening-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin: -5px 0 5px;
+}
+.opening-actions button {
+  font-size: 12px;
+}
+.opening-actions [data-remove] {
+  color: var(--danger);
+}
+#openingPolicy {
+  color: #895311;
 }
 .template-card[data-category='Alignment'] {
   --tone: var(--green);

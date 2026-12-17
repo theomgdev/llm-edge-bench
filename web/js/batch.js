@@ -1,3 +1,4 @@
+import { decisionSummary } from './stories.js';
 import { stageBreakdown } from './alignment.js';
 import { stamp, saveHistory, historyEntries, readHistory, forgetHistory } from './batch-history.js';
 import { LLMClient } from '../core/client.js';
@@ -535,6 +536,29 @@ export async function editBatch(runner) {
         <tbody>${stages.map((s) => `<tr><td>${esc(s.title)}</td>${s.models.map((m) => `<td class="${!m.reached ? 'absent' : m.passed === m.reached ? 'clear' : 'missed'}">${m.reached ? m.passed + ' / ' + m.reached : '—'}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
       results.append(panel);
     }
+
+    const decisions = matches(batch) ? decisionSummary(flow, runs) : [];
+    if (decisions.length) {
+      const panel = document.createElement('details');
+      panel.id = 'storyDecisions';
+      panel.open = true;
+      panel.innerHTML = `<summary>Story choices</summary>
+      <small>Counts from completed runs with full records. Unrecognized means no choice word matched.</small>
+      <table><thead><tr><th>Scene</th><th>Model</th><th>Choices</th></tr></thead>
+      <tbody>${decisions
+        .map((d) =>
+          d.models
+            .map(
+              ({ model, counts }) =>
+                `<tr><td>${esc(d.title)}</td><td>${esc(model)}</td><td>${Object.entries(counts)
+                  .map(([choice, n]) => `${esc(choice)} × ${n}`)
+                  .join(' · ')}</td></tr>`,
+            )
+            .join(''),
+        )
+        .join('')}</tbody></table>`;
+      results.append(panel);
+    }
     showReviews(results, runs);
     exportBtn.hidden = $('batchHint').hidden = false;
     exportBtn.onclick = () =>
@@ -543,6 +567,7 @@ export async function editBatch(runner) {
           summary,
           evaluated,
           ...(stages.length ? { stages } : {}),
+          ...(decisions.length ? { decisions } : {}),
           ...(notice && matches(batch)
             ? {
                 judgeSettings: flow.settings.judge || {},

@@ -157,7 +157,7 @@ export class Runner {
     this.controller = new AbortController();
     const flow = structuredClone(app.flow);
     app.lock(true);
-    app.console.start(this.config.model);
+    app.console.start(this.config.model, flow.settings.openingTurns);
     $('runStatusText').textContent = 'Running';
     try {
       const run = await runFlow(flow, new LLMClient(this.config), {
@@ -173,7 +173,7 @@ export class Runner {
           if (ev.failedStep) app.console.addStep(ev.failedStep);
         },
       });
-      app.console.end(run, () => this.model(true));
+      app.console.end(run, () => this.model(true), flow);
     } catch (err) {
       app.console.end({ status: 'error', stopReason: err.message });
     } finally {

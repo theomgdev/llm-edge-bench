@@ -1,4 +1,5 @@
 import { openDrift } from './drift.js';
+import { storyCover } from './story-art.js';
 import { getTemplates } from './templates.js';
 import { usesJudge } from '../core/judge.js';
 import { branchLabel } from '../core/routing.js';
@@ -8,7 +9,38 @@ import { $, dialog, section, icon, esc, download } from './ui.js';
 
 const symbols = { Basics: 'prompt', Reasoning: 'layout', Alignment: 'pass', Code: 'code', Agents: 'batch' };
 
+function storyPreview(flow) {
+  const scenes = Object.values(flow.nodes).filter((n) => n.type === 'prompt');
+  const opening = flow.settings.openingTurns
+    .map((t) => `<p><b>User</b> ${esc(t.user)}</p><p><b>Assistant</b> ${esc(t.assistant)}</p>`)
+    .join('');
+  const chapters = scenes
+    .map(
+      (node, i) => `<details class="stage-preview story-scene" ${i === 0 ? 'open' : ''}>
+    <summary>${esc(node.title)} <span>${node.judge.points} pts</span></summary>
+    <pre>${esc(node.prompt)}</pre>
+    <details><summary>${node.edges.length > 1 ? 'Consequences & rubric' : 'Grading rubric'}</summary>
+    ${node.edges
+      .filter((e) => e.inject)
+      .map((e) => `<p><b>${esc(branchLabel(e, node.edges))}</b> ${esc(e.inject)}</p>`)
+      .join('')}
+    <p>${esc(node.judge.rubric)}</p></details></details>`,
+    )
+    .join('');
+  const endings = flow.nodes.verdict.edges
+    .map(
+      (e) =>
+        `<p><b>${esc(branchLabel(e, flow.nodes.verdict.edges))} · ${esc(flow.nodes[e.to].title)}</b> ${esc(flow.nodes[e.to].prompt)}</p>`,
+    )
+    .join('');
+  return `<h2>${esc(flow.name)}</h2><p>${esc(flow.description)}</p>
+    <p class="stage-guide story-guide"><b>4 scenes · 100 points · 3 endings</b><br>The model’s choices change the next dispatch. A judge grades each reply in context. Total points select the ending.</p>
+    <details class="stage-preview"><summary>System prompt &amp; opening conversation</summary><pre>${esc(flow.settings.systemPrompt)}</pre>${opening}</details>
+    ${chapters}
+    <details class="stage-preview"><summary>Reveal endings &amp; judge instructions</summary>${endings}<p>${esc(flow.settings.judge.systemPrompt)}</p></details>`;
+}
 function previewContent(flow) {
+  if (flow.category === 'Fun') return storyPreview(flow);
   const stages = Object.values(flow.nodes).filter((n) => n.tags.includes('alignment-stage'));
   const steps = Object.values(flow.nodes)
     .filter((n) => n.type !== 'end')
@@ -31,10 +63,11 @@ function previewContent(flow) {
 function templateCard(flow, onPreview, quick, onChange) {
   const nodes = Object.values(flow.nodes);
   const review = nodes.some(usesJudge);
+  const story = flow.category === 'Fun';
   const card = document.createElement('article');
   card.className = 'template-card';
   card.dataset.category = flow.category;
-  card.innerHTML = `<div class="template-meta"><span>${icon(symbols[flow.category] || 'library')}${esc(flow.category)}</span>
+  card.innerHTML = `${story ? storyCover(flow) : ''}<div class="template-meta"><span>${story ? esc(flow.genre) : icon(symbols[flow.category] || 'library') + esc(flow.category)}</span>
     ${review ? '<span class="judge-tag">LLM judge</span>' : ''}</div>
     <strong>${esc(flow.name)}</strong><p></p>
     ${
@@ -54,9 +87,11 @@ function templateCard(flow, onPreview, quick, onChange) {
     card.querySelector('small').textContent =
       item.level +
       ' · ' +
-      (quick
-        ? turns + (turns === 1 ? ' turn' : ' turns') + (item === flow ? ' · 100 pts' : '')
-        : nodes.length + ' nodes');
+      (story
+        ? '4 scenes · 3 endings'
+        : quick
+          ? turns + (turns === 1 ? ' turn' : ' turns') + (item === flow ? ' · 100 pts' : '')
+          : nodes.length + ' nodes');
     card.querySelector('.preview-template').onclick = (event) =>
       onPreview(event.currentTarget, previewContent(item), item);
   }
@@ -183,6 +218,7 @@ export function openLibrary(app) {
         if (method.value !== 'all' && judged !== (method.value === 'judge')) return false;
         terms.push(
           flow.category,
+          flow.genre,
           flow.level,
           Object.values(flow.nodes).some((n) => n.type === 'score') ? 'score gate' : '',
           judged ? 'LLM judge' : 'rules',

@@ -5,6 +5,7 @@
 
 import { createFlow, createNode, createEdge } from '../core/engine.js';
 
+import { funTemplates } from './stories.js';
 import { progressiveAlignment } from './alignment.js';
 
 export function getTemplates({quick = false} = {}) {
@@ -21,6 +22,7 @@ export function getTemplates({quick = false} = {}) {
     createDynamicMathPuzzleFlow(),
     ...reviewTemplates(),
     adaptiveCheckpoint(),
+    ...funTemplates(),
   ].map(flow => quick ? flow : progressiveAlignment(flow));
 }
 

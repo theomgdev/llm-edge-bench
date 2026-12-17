@@ -7,7 +7,14 @@ const numeric = (v) =>
   ['number', 'string'].includes(typeof v) && String(v).trim() && Number.isFinite(Number(v));
 const positive = (v) => Number.isSafeInteger(v) && v > 0;
 
+export function validOpeningTurns(turns) {
+  return Array.isArray(turns) && turns.every(pair =>
+    ['user', 'assistant'].every(role => typeof pair?.[role] === 'string' && pair[role].trim()));
+}
+
 export function checkLimits(settings, errors) {
+  if (settings.openingTurns != null && !validOpeningTurns(settings.openingTurns))
+    errors.push('Opening conversation needs a user message and assistant reply for each turn.');
   if (settings.judge != null) checkJudge(settings.judge, msg => errors.push(msg));
   for (const key of ['maxSteps', 'maxMs', 'defaultMaxAttempts', 'historyTurns']) {
     if (settings[key] != null && !positive(settings[key])) errors.push(`${key} must be a positive integer.`);

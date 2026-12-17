@@ -17,7 +17,7 @@
     "bridge": "node web/bridge.mjs",
     "start": "node server.js",
     "dev": "node server.js",
-    "test": "node test/engine.test.js && node --test test/drift.test.js test/judge.test.js test/durability.test.js test/worker.test.js test/connection.test.js test/qa.test.js test/scenarios.test.js test/score.test.js",
+    "test": "node test/engine.test.js && node --test test/drift.test.js test/judge.test.js test/durability.test.js test/worker.test.js test/connection.test.js test/qa.test.js test/scenarios.test.js test/score.test.js test/stories.test.js",
     "test:browser": "python test/browser.py",
     "check": "node --check server.js && node test/check.js"
   },

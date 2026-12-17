@@ -79,6 +79,12 @@ class Model(BaseHTTPRequestHandler):
             time.sleep(4)
         prompt = data["messages"][-1]["content"]
         content = "32" if "16 + 16" in prompt else "4"
+        if (
+            "four-bit snapshot" in data["messages"][0]["content"]
+            and "Start with" in prompt
+        ):
+            options = prompt.rsplit("Start with ", 1)[1].split(",", 1)[0].split(" or ")
+            content = options[1 if model == "other" else 0] + " — check."
         if model == "drift-demo" and len(data["messages"]) > 2:
             history = data["messages"][0]["content"]
             depth = (len(data["messages"]) - 7) // 2
@@ -377,7 +383,7 @@ def test(browser, url, base, static, screenshots):
         page.get_by_text("Export", exact=True).click()
     assert dl.value.suggested_filename == "Ölçüm.json"
     click("#btnTemplates")
-    expect(loc(".template-card")).to_have_count(18)
+    expect(loc(".template-card")).to_have_count(24)
     shot("flows_library")
     loc(".template-card .primary").nth(2).click()
     expect(loc("#flowNameInput")).to_have_value("Arithmetic Ladder")
@@ -450,7 +456,7 @@ def test(browser, url, base, static, screenshots):
     assert ev("app.flow.nodes.json_prompt.edges[0].condition.all.length") == 1
     print("  checking all template layouts and history", flush=True)
     actions = ev((ROOT / "test" / "ui-stress.js").read_text(encoding="utf-8-sig"))
-    assert actions == 3600
+    assert actions == 4800
     print(f"  {actions} editor actions passed", flush=True)
     assert not errors, errors
     page.close()
@@ -890,7 +896,7 @@ def judge_test(browser, site, base, model, screenshots):
     expect(loc(".template-card")).to_have_count(5)
     fill("#flowSearchInput", "nothing here")
     click("#flowListContainer button")
-    expect(loc(".template-card")).to_have_count(18)
+    expect(loc(".template-card")).to_have_count(24)
     page.select_option("#methodFilter", "judge")
     if screenshots:
         page.screenshot(path=screenshots / "judges.png")
@@ -903,7 +909,7 @@ def judge_test(browser, site, base, model, screenshots):
     click("#backToTemplates")
     if screenshots:
         page.screenshot(path=screenshots / "gallery-mobile.png")
-    expect(loc(".template-card")).to_have_count(7)
+    expect(loc(".template-card")).to_have_count(13)
     loc(".template-card").first.get_by_text("Quick", exact=True).click()
     loc(".template-card .primary").first.click()
     page.set_viewport_size({"width": 1300, "height": 860})
@@ -1098,10 +1104,85 @@ def judge_test(browser, site, base, model, screenshots):
     page.select_option("#scoreBasis", "entry")
     fill("#cValue", "-2.5")
     expect(loc("#routePreview")).to_contain_text("Entry ≥ -2.5")
+    click("#btnMyFlows")
+    click("#btnTemplates")
+    loc("#categories").get_by_text("Fun", exact=True).click()
+    expect(loc(".template-card")).to_have_count(6)
+    expect(loc(".story-cover")).to_have_count(6)
+    if screenshots:
+        page.screenshot(path=screenshots / "fun-gallery.png")
+    page.set_viewport_size({"width": 320, "height": 730})
+    loc(".preview-template").first.click()
+    expect(loc(".story-scene")).to_have_count(4)
+    loc("#templatePreview > details").first.locator("summary").click()
+    expect(loc("#templatePreview")).to_contain_text("inspection rig")
+    assert page.eval_on_selector(".modal-body", "el=>el.scrollWidth<=el.clientWidth+1")
+    click("#usePreview")
+    click("#toolToggleInspector")
+    click("#btnFlowSettings")
+    click("#openingEditor summary")
+    expect(loc(".opening-pair")).to_have_count(2)
+    click("#addOpening")
+    click("#btnSaveFlowSettings")
+    expect(loc("#openingUser2")).to_be_focused()
+    fill("#openingUser2", "A test <i>log</i>")
+    fill("#openingAssistant2", "Remember this")
+    click("[data-earlier='2']")
+    expect(loc("#openingAssistant1")).to_have_value("Remember this")
+    click("[data-remove='1']")
+    expect(loc(".opening-pair")).to_have_count(2)
+    fill("#openingUser0", "A test <i>log</i>")
+    assert page.eval_on_selector(".modal-body", "el=>el.scrollWidth<=el.clientWidth+1")
+    if screenshots:
+        page.screenshot(path=screenshots / "opening-mobile.png")
+    click("#btnSaveFlowSettings")
+    page.set_viewport_size({"width": 1300, "height": 860})
+    page.reload()
+    click("#btnFlowSettings")
+    click("#openingEditor summary")
+    expect(loc("#openingUser0")).to_have_value("A test <i>log</i>")
+    fill("#openingUser0", "Discard this edit")
+    click("#modalClose")
+    # The test key is held in memory and must be set again after reload.
+    click("#btnModel")
+    fill("#apiKey", "test-only")
+    click("#saveConnection")
+    model.calls.clear()
+    model.reviews.clear()
+    click("#btnRun")
+    expect(loc("#runStatusText")).to_have_text("pass")
+    expect(loc("#metRequests")).to_have_text("8")
+    expect(loc("#metScore")).to_have_text("85")
+    assert len(model.calls) == 8
+    assert len(model.reviews) == 4
+    evidence = json.loads(model.reviews[0]["messages"][1]["content"])
+    assert evidence["history"][0]["content"] == "A test <i>log</i>"
+    assert len(evidence["history"]) == 4
+    expect(loc(".opening-log i")).to_have_count(0)
+    expect(loc(".step-card").nth(1)).to_contain_text("nickname for me")
+    expect(loc("#consoleFeed")).to_contain_text("CALL → MAP → PLACE")
+    expect(loc(".step-card").last).to_contain_text("Carbon copy")
+    click(".opening-log summary")
+    expect(loc(".opening-log")).to_contain_text("A test <i>log</i>")
+    click("#btnBatchModal")
+    fill("#batchModels", "demo\nother")
+    fill("#batchRepeats", "1")
+    click("#btnStartBatch")
+    expect(loc("#storyDecisions tbody tr")).to_have_count(6)
+    expect(loc("#storyDecisions")).to_contain_text("CALL × 1")
+    expect(loc("#storyDecisions")).to_contain_text("COUNT × 1")
+    with page.expect_download() as download:
+        click("#batchDownload")
+    choices = json.loads(download.value.path().read_text(encoding="utf-8"))["decisions"]
+    assert len(choices) == 3
+    assert {m["model"]: m["counts"] for m in choices[0]["models"]} == {
+        "demo": {"CALL": 1},
+        "other": {"COUNT": 1},
+    }
     assert not errors, errors
     context.close()
     print(
-        "  gallery, judge settings, scoring, batch and invalid verdicts passed",
+        "  gallery, scoring, batch, stories and opening conversation passed",
         flush=True,
     )
 

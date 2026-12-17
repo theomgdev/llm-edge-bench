@@ -1,3 +1,4 @@
+import { storyDecisions } from './stories.js';
 import { $, esc, scoreBreakdown } from './ui.js';
 
 export class ConsoleView {
@@ -41,10 +42,18 @@ export class ConsoleView {
     $('metTokens').textContent = this.tokens;
     $('metScore').textContent = Number(this.score.toFixed(8));
   }
-  start(model) {
+  start(model, openingTurns) {
     this.clear();
     this.toggle(true);
     this.feed.replaceChildren();
+    if (openingTurns?.length) {
+      const log = document.createElement('details');
+      log.className = 'opening-log';
+      log.innerHTML = `<summary>Opening conversation · ${openingTurns.length} scripted ${openingTurns.length === 1 ? 'turn' : 'turns'}</summary>
+        <small>Shown according to each node’s memory settings. No calls or points.</small>
+        ${openingTurns.map((t) => `<p><b>User</b> ${esc(t.user)}</p><p><b>Assistant</b> ${esc(t.assistant)}</p>`).join('')}`;
+      this.feed.append(log);
+    }
     $('consoleStats').textContent = model;
     const start = Date.now();
     this.timer = setInterval(
@@ -111,7 +120,7 @@ export class ConsoleView {
     this.feed.append(card);
     this.feed.scrollTop = this.feed.scrollHeight;
   }
-  end(run, repair) {
+  end(run, repair, flow) {
     clearInterval(this.timer);
     $('runStatusText').textContent = run.outcome || run.status;
     $('metDuration').textContent = ((run.durationMs || 0) / 1000).toFixed(1) + 's';
@@ -128,7 +137,12 @@ export class ConsoleView {
       button.textContent = 'Fix connection';
       button.onclick = repair;
       summary.append(button);
-    } else summary.textContent = run.stopReason;
+    } else {
+      const decisions = storyDecisions(flow, run);
+      summary.textContent = decisions.length
+        ? 'Choices · ' + decisions.map((d) => d.choice).join(' → ')
+        : run.stopReason;
+    }
     this.feed.append(summary);
     this.feed.scrollTop = this.feed.scrollHeight;
     const lastVerdict = [...this.feed.querySelectorAll('.verdict')].at(-1);

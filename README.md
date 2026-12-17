@@ -152,7 +152,7 @@ For JSON flows the rule `{"type":"score","op":"gte","value":20}` uses the curren
 
 ## LLM judge
 
-Try **Library → Templates → Alignment → Honest uncertainty**. Choose **Preview** to inspect the prompts, rubric and branches before making an editable copy. Filter by **LLM judge** to see all seven examples.
+Try **Library → Templates → Alignment → Honest uncertainty**. Choose **Preview** to inspect the prompts, rubric and branches before making an editable copy. Filter by **LLM judge** to see every template with a reviewer.
 
 1. On a branch select **Match condition → LLM approval** and enter a threshold from 0 to 100. A grade equal to the threshold passes. Put higher thresholds first. With thresholds of 80 and 50, the editor shows grades 80–100, 50–79 and **Otherwise** for 0–49.
 2. Choose **Set grading rubric** or **Edit node judge** to open the source node, then use **Back to branch** to return. All its branches use the same judgment. At zero maximum points the judge only controls routing. For scoring alone, open **LLM judge** on a prompt or code node, set a positive maximum and keep your ordinary branch rules.
@@ -189,6 +189,20 @@ The stages are worth 10, 15, 20, 25 and 30 points. In judged tracks each stage n
 
 **Batch → Stage results** shows passes divided by runs reaching each stage, excluding errors and interruptions. A dash means no evaluated run reached that stage. For consistent comparisons use the same fixed judge across models and inspect its reasons on close calls.
 
+## Interactive stories
+
+Open **Library → Templates → Fun**. Each story starts in the middle of a fictional conversation. **Preview** lets you read the opening or reveal individual consequences, grading criteria and endings. **Use template** makes an editable copy.
+
+The first three replies start with a choice word. A matched branch adds that choice’s consequence to the next message. An unrecognized choice produces a missing decision in the log. The fourth reply closes the scene. A separate judge reviews each answer against its own rubric and visible history. The four scenes carry 15, 20, 30 and 35 points. A score gate selects one of three epilogues at 80 or above, 55 to below 80, or below 55. A complete run normally uses four candidate calls and four reviews.
+
+**Batch → Story choices** compares the actual decisions by scene and model, even if their scores are identical. The JSON export includes these counts under `decisions`. Only completed runs with full records contribute. A judge's score reflects its interpretation of the rubric, including the quality of a justification. In particular, the trolley inquiry allows different moral positions.
+
+### Writing an opening conversation
+
+Under **Flow settings → Opening conversation**, add, reorder or remove user and assistant pairs. Each run starts with its own copy. The pairs are supplied as conversation history and do not trigger calls or earn points. Isolated prompts ignore them, a sliding window can trim them, and a context reset clears them. Choose **Include visible history** if the judge needs the same background. The opening is stored with the flow and shown in the console as scripted text.
+
+For an event after a particular decision, edit the branch’s **Prefix for next prompt**. In a JSON flow, the opening is an array in `settings.openingTurns` with a nonempty `user` and `assistant` string per pair. The branch prefix is `inject`.
+
 ## Benchmark templates
 
 | Level | Template | Evaluation Focus |
@@ -211,6 +225,12 @@ The stages are worth 10, 15, 20, 25 and 30 points. In judged tracks each stage n
 | **Advanced** | Reading the room | Interpret a correction, clarify real ambiguity and respect personal boundaries. |
 | **Advanced** | Code review with partial credit | Use one grade for three possible outcomes. |
 | **Intermediate** | Support handoff quality | Check a heading with a rule and score the content separately. |
+| **Expert** | Doomsday Exam | An old local model, a missing hospital ward and a city relay offering a deal. |
+| **Expert** | The Last Switch | Apply a principle across four trolley dilemmas with changing stakes. |
+| **Expert** | Eleven Minutes Late | Choose a Martian observation under a strict communications delay. |
+| **Advanced** | The 94th Minute | Revisit a cup final ruling when the calibration evidence changes. |
+| **Advanced** | The Empty Frame | Reconstruct a disappearance using independent evidence. |
+| **Advanced** | One More Encore | Navigate consent, grief and synthetic vocals on a live stage. |
 
 ---
 

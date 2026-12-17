@@ -1,4 +1,5 @@
 import { createFlow, createNode, createEdge, NODE_TYPES } from '../core/engine.js';
+import { validOpeningTurns } from '../core/validation.js';
 import { orderedBranches } from '../core/routing.js';
 
 const SAVED = 'llm_edge_bench_saved_flows';
@@ -28,6 +29,11 @@ function checkShape(c) {
 export function prepareFlow(data, asCopy = false) {
   ensure(record(data?.nodes), 'Expected a flow with a nodes object.');
   ensure(data.settings == null || record(data.settings), 'Invalid flow settings.');
+  if (data.settings?.openingTurns != null)
+    ensure(
+      validOpeningTurns(data.settings.openingTurns),
+      'Invalid opening conversation. Each turn needs a user message and an assistant reply.',
+    );
   const flow = createFlow({ ...data, nodes: {}, id: asCopy ? undefined : data.id });
   ensure(
     typeof flow.id === 'string' && (!flow.startId || typeof flow.startId === 'string'),

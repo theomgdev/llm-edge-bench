@@ -313,7 +313,12 @@ export async function runFlow(flow, client, opts = {}) {
 
   const vars = { ...(opts.vars || {}) };
   /** @type {Array<{role:string,content:string,__nodeId?:string,__attempt?:number}>} */
-  let history = [];
+  // Seed the conversation once per run. Resets, isolated prompts and sliding windows
+  // treat these pairs like earlier messages, without scoring or model requests.
+  let history = (s.openingTurns || []).flatMap(({user, assistant}) => [
+    { role: 'user', content: user },
+    { role: 'assistant', content: assistant },
+  ]);
   const attempts = Object.create(null); // nodeId -> attempts at this node
   let currentId = flow.startId;
   let pendingInject = '';
