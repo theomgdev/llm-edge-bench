@@ -2,7 +2,7 @@
  * engine.js — graph execution engine for branching LLM benchmarks.
  *
  * The model receives a node's prompt and answers. Outgoing edges are tested
- * in order; the first matching edge dictates the next node. If no edge
+ * in order with Otherwise last. The first match wins. If no edge
  * matches, the node's fallback behavior triggers (default: ask again).
  *
  * Cycles are first-class: asking until correct IS a loop. To bound execution,
@@ -12,9 +12,9 @@
  *   - wall-clock time budget (maxMs)
  */
 
-import { matchGroup, normalize, describeCondition } from './matchers.js';
-
-import { usesApproval, judgeMessages, judgeModel, parseVerdict } from './judge.js';
+import { matchGroup, normalize } from './matchers.js';
+import { orderedBranches, branchLabel, branchPlan, isOtherwise } from './routing.js';
+import { judgePoints, usesApproval, judgeMessages, judgeModel, parseVerdict } from './judge.js';
 import { compile, executeCode } from './code.js';
 import { checkLimits, checkCondition, checkNode } from './validation.js';
 
@@ -97,7 +97,7 @@ export function createNode(partial = {}) {
     ...(partial.judge != null ? { judge: partial.judge } : {}),
     tags: partial.tags || [],
     outcome: partial.outcome || null, // 'pass' | 'fail' | null (for end nodes)
-    edges: (partial.edges || []).map(createEdge),
+    edges: orderedBranches((partial.edges || []).map(createEdge)),
     ui: partial.ui || { x: 0, y: 0 },
   };
 }
@@ -187,24 +187,22 @@ export function validateFlow(flow) {
       if (!String(n.prompt || '').trim()) warnings.push(`Node "${nodeLabel(n)}" has an empty prompt.`);
     }
     const seen = new Set();
-    for (const e of n.edges || []) {
+    for (const [index, {edge: e, warning}] of branchPlan(n.edges).entries()) {
+      if (warning) warnings.push(`${nodeLabel(n)} — Branch ${index + 1} · ${warning}`);
       if (!e.to) errors.push(`Node "${nodeLabel(n)}" has an edge with no target.`);
       else if (!Object.hasOwn(flow.nodes,e.to)) errors.push(`Node "${nodeLabel(n)}" points to a non-existent node: ${e.to}`);
       if (!e.id || edgeIds.has(e.id)) report('Missing or duplicate branch ID.');
       edgeIds.add(e.id);
-      checkCondition(e.condition, msg => report(`Branch ${n.edges.indexOf(e) + 1} · ${msg}`));
+      checkCondition(e.condition, msg => report(`Branch ${index + 1} · ${msg}`));
       const sig = JSON.stringify(e.condition);
-      if (seen.has(sig)) warnings.push(`Node "${nodeLabel(n)}" has duplicate conditions.`);
+      if (!warning && seen.has(sig)) warnings.push(`Node "${nodeLabel(n)}" has duplicate conditions.`);
       seen.add(sig);
     }
-    const alwaysAt = (n.edges || []).findIndex((e) => e.condition?.type === 'always' && !e.condition.negate);
-    if (alwaysAt >= 0 && alwaysAt < (n.edges.length - 1)) {
-      warnings.push(`Node "${nodeLabel(n)}": "always" edge is not last — ${n.edges.length - alwaysAt - 1} edge(s) below it will never be evaluated.`);
-    }
-    if (n.fallback === 'goto' && !Object.hasOwn(flow.nodes,n.fallbackTarget || '')) {
+    const hasDefault = n.edges?.some(isOtherwise);
+    if (!hasDefault && n.fallback === 'goto' && !Object.hasOwn(flow.nodes,n.fallbackTarget || '')) {
       errors.push(`Node "${nodeLabel(n)}" fallback goto target does not exist.`);
     }
-    if (n.onExhausted === 'goto' && !Object.hasOwn(flow.nodes,n.onExhaustedTarget || '')) {
+    if (!hasDefault && n.onExhausted === 'goto' && !Object.hasOwn(flow.nodes,n.onExhaustedTarget || '')) {
       errors.push(`Node "${nodeLabel(n)}" exhausted goto target does not exist.`);
     }
   }
@@ -234,6 +232,7 @@ export function reachable(flow) {
     seen.add(id);
     const n = flow.nodes[id];
     for (const e of n.edges || []) if (e.to) stack.push(e.to);
+    if (n.edges?.some(isOtherwise)) continue;
     if (n.fallback === 'goto' && n.fallbackTarget) stack.push(n.fallbackTarget);
     if (n.onExhausted === 'goto' && n.onExhaustedTarget) stack.push(n.onExhaustedTarget);
   }
@@ -484,7 +483,7 @@ export async function runFlow(flow, client, opts = {}) {
         if (verdict || stopped() || signal.aborted) return;
         const model = judgeModel(flow, node) || client.model;
         const start = Date.now();
-        verdict = { model, rubric: node.judge.rubric, context: node.judge.context || 'turn', points: 0 };
+        verdict = { model, rubric: node.judge.rubric, context: node.judge.context || 'turn', maxPoints: node.judge.points || 0, points: 0 };
         emit({type: 'step:judge', runId: run.id, nodeId: node.id, model, attempt});
         const messages = judgeMessages(s.judge, node, userContent, rawAnswer, prior);
         const params = {model};
@@ -516,11 +515,12 @@ export async function runFlow(flow, client, opts = {}) {
       let taken = null;
       const tried = [];
       try {
-        for (const edge of node.edges || []) {
+        for (const edge of orderedBranches(node.edges)) {
           const cond = prepCondition(edge.condition, opts.allowExpr, vars);
           if (usesApproval(cond)) await review();
           const res = matchGroup(normAnswer, cond, original, verdict);
-          tried.push({ edgeId: edge.id, label: edge.label || describeCondition(edge.condition), ok: res.ok, detail: res.detail });
+          if (isOtherwise(edge)) res.detail = node.edges.length === 1 ? 'Every answer' : 'No matching rule';
+          tried.push({ edgeId: edge.id, label: branchLabel(edge, node.edges), ok: res.ok, detail: res.detail });
           if (res.ok) { taken = { edge, res }; break; }
         }
         if (node.judge?.points > 0) await review();
@@ -549,7 +549,7 @@ export async function runFlow(flow, client, opts = {}) {
         evaluations: tried,
         ...(isCode ? { triedEdges: tried } : {}),
         matchedEdgeId: taken?.edge.id || null,
-        matchedLabel: taken ? (taken.edge.label || describeCondition(taken.edge.condition)) : null,
+        matchedLabel: taken ? branchLabel(taken.edge, node.edges) : null,
         matchDetail: taken?.res.detail || null,
         score: 0,
         nextNodeId: null,
@@ -580,7 +580,7 @@ export async function runFlow(flow, client, opts = {}) {
         vars.judgeReason = verdict.reason;
         // Retries do not accumulate partial credit for the same question.
         if (taken || attempt >= budget || node.fallback !== 'retry') {
-          step.score = verdict.points = Math.round((node.judge.points || 0) * verdict.score) / 100;
+          step.score = verdict.points = judgePoints(verdict.score, verdict.maxPoints);
           run.score += step.score;
         }
       }
@@ -597,7 +597,9 @@ export async function runFlow(flow, client, opts = {}) {
       if (taken) {
         const { edge, res } = taken;
         if (res.captures) Object.assign(vars, res.captures);
-        const fixed = (Number(node.score) || 0) + (Number(edge.score) || 0);
+        step.nodePoints = Number(node.score) || 0;
+        step.branchPoints = Number(edge.score) || 0;
+        const fixed = step.nodePoints + step.branchPoints;
         step.score += fixed;
         run.score += fixed;
         step.nextNodeId = edge.to;

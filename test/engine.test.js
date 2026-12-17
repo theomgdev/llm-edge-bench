@@ -372,14 +372,15 @@ t('validate: edge with no target is error', () => {
   assert.equal(v.ok, false);
   assert.ok(v.errors.some((e) => e.includes('no target')));
 });
-t('validate: always edge in the middle warns', () => {
+t('node creation pins the default route after ordinary rules', () => {
   const e2 = createNode({ id: 'e2', type: 'end' });
   const q = createNode({ id: 'q', prompt: 'a', edges: [
     createEdge({ to: 'e2', condition: { type: 'always' } }),
     createEdge({ to: 'e2', condition: { type: 'contains', value: 'z' } }),
   ] });
   const v = validateFlow(createFlow({ startId: 'q', nodes: { q, e2 } }));
-  assert.ok(v.warnings.some((w) => w.includes('never be evaluated')));
+  assert.deepEqual(q.edges.map(e => e.condition.type), ['contains', 'always']);
+  assert.deepEqual(v.warnings, []);
 });
 t('validate: unreachable node warns', () => {
   const q = createNode({ id: 'q', prompt: 'a', edges: [] });

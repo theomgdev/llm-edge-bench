@@ -3,7 +3,7 @@ import { stamp, saveHistory, historyEntries, readHistory, forgetHistory } from '
 import { LLMClient } from '../core/client.js';
 import { judgeNotice } from '../core/judge.js';
 import { runBatch, summarize } from '../core/engine.js';
-import { $, dialog, section, esc, download } from './ui.js';
+import { $, dialog, section, esc, download, scoreBreakdown } from './ui.js';
 import {
   completed,
   counts,
@@ -44,7 +44,7 @@ function showReviews(container, runs) {
     $('nextReview').disabled = index === shown.length - 1;
     $('reviewDetail').innerHTML =
       `<small>${index + 1} / ${shown.length} · ${esc(run.model)} · Run ${run.repeatIndex + 1} · ${esc(step.nodeTitle)} · Attempt ${esc(step.attempt)}</small>
-      <p><strong>${esc(j.model)} · ${j.score == null ? 'Unavailable' : esc(j.score) + '/100'} · +${esc(j.points)} pts</strong></p>
+      <p><strong>${esc(j.model)} · ${j.score == null ? 'Unavailable' : 'Grade ' + esc(j.score) + '/100'}</strong></p><small>${esc(scoreBreakdown(step))}</small>
       <p>${esc(step.judgeError || j.reason)}</p>
       <details><summary>Answer and rubric</summary><pre>${esc(step.answer)}</pre><p>${esc(j.rubric)}</p></details>`;
   }

@@ -311,7 +311,7 @@ export function matchGroup(text, cond = {}, original = text, verdict) {
     if (cond.type === 'judge') {
       if (!verdict) return { ok: false, error:'missing_judge', detail:'No judge verdict' };
       const approved = verdict.score >= cond.threshold;
-      return { ok: cond.negate ? !approved : approved, detail: `Judge ${verdict.score} ${cond.negate ? '<' : '≥'} ${cond.threshold}` };
+      return { ok: cond.negate ? !approved : approved, detail: `Grade ${verdict.score} ${approved ? '≥' : '<'} ${cond.threshold}` };
     }
     // Don't lowercase captures, case-sensitive literals or structured data.
     return match(cond.caseSensitive || ['regex', 'json'].includes(cond.type) ? original : text, cond);
@@ -339,7 +339,7 @@ export function describeCondition(cond = {}) {
   if (Array.isArray(cond.all)) return n + cond.all.map(describeCondition).join(' AND ');
   if (Array.isArray(cond.any)) return n + cond.any.map(describeCondition).join(' OR ');
   switch (cond.type) {
-    case 'judge': return `Judge ${cond.negate ? '<' : '≥'} ${cond.threshold}`;
+    case 'judge': return `Grade ${cond.negate ? '<' : '≥'} ${cond.threshold}`;
     case 'always': return n + 'always';
     case 'contains': return `${n}contains "${cond.value}"`;
     case 'word': return `${n}word "${cond.value}"`;
@@ -362,7 +362,7 @@ export function describeCondition(cond = {}) {
 
 /** The `fields` list drives the UI: each type renders only what it uses. */
 export const CONDITION_TYPES = [
-  { id: 'judge', label: 'LLM approval', hint: 'Match when the judge score reaches your threshold.', fields: ['threshold'] },
+  { id: 'judge', label: 'LLM approval', hint: null, fields: ['threshold'] },
   { id: 'contains', label: 'Contains', hint: 'The answer includes this text', fields: ['value', 'caseSensitive'] },
   { id: 'word', label: 'Whole word', hint: 'Word-boundary search: "4" will not match "14"', fields: ['value', 'caseSensitive'] },
   { id: 'equals', label: 'Equals', hint: 'The entire answer equals this', fields: ['value', 'caseSensitive'] },
@@ -375,7 +375,7 @@ export const CONDITION_TYPES = [
   { id: 'length', label: 'Length', hint: 'Answer length within a character range', fields: ['min', 'max'] },
   { id: 'json', label: 'JSON path', hint: 'Parses the answer as JSON and reads a field: result.answer', fields: ['path', 'value'] },
   { id: 'expr', label: 'JS expression', hint: 'Free expression over text, numbers, vars', fields: ['value'] },
-  { id: 'always', label: 'Always', hint: 'Unconditional transition — the default branch', fields: [] },
+  { id: 'always', label: 'Otherwise', hint: 'Taken only if no rule matches. Always checked last, before retries.', fields: [] },
 ];
 
 export const NUMERIC_OPS = [

@@ -1,12 +1,12 @@
 import { CONDITION_TYPES, NUMERIC_OPS, NUMERIC_WHICH, describeCondition } from '../core/matchers.js';
 import { createFlow, nodeLabel, validateFlow } from '../core/engine.js';
 import { checkCondition } from '../core/validation.js';
-import { usesJudge, judgeNotice, usesApproval } from '../core/judge.js';
+import { isOtherwise, orderedBranches, branchLabel, branchPlan } from '../core/routing.js';
+import { judgeModel, judgePoints, usesJudge, judgeNotice, usesApproval } from '../core/judge.js';
 import { executeCode } from '../core/code.js';
 import { $, icon, glyph, esc, dialog, section } from './ui.js';
 
 const memory = { conversation: 'Full conversation', window: 'Sliding window', isolated: 'Isolated' };
-const catchAll = (node) => node.edges.findIndex((e) => e.condition?.type === 'always' && !e.condition.negate);
 const retries = { keep: 'Keep attempts', drop: 'Drop attempts', summary: 'Summary only' };
 const choices = (list) => Object.fromEntries(list.map((t) => [t.id, t.label]));
 const pair = (a, b) => `<div class="pair">${a}${b}</div>`;
@@ -32,7 +32,12 @@ const check = (id, name, v) =>
   `<label class="check"><input type="checkbox" id="${id}" ${v ? 'checked' : ''}>${name}</label>`;
 const hint = (msg) => `<small>${esc(msg)}</small>`;
 const score = (id, n) =>
-  num(id, n.type === 'end' ? 'Score' : 'Fixed points', n.score ?? 0, 'step="any" required');
+  num(
+    id,
+    n.type === 'end' ? 'Outcome points' : id === 'nodeScore' ? 'Node points' : 'Branch points',
+    n.score ?? 0,
+    'step="any" required',
+  );
 const pos = 'min="1" required';
 const read = (el) =>
   el.type === 'checkbox'
@@ -243,14 +248,6 @@ export class InspectorView {
       `
       <section class="summary"><div class="health ${report.errors.length ? 'bad' : report.warnings.length ? 'warn' : ''}">${icon(report.ok ? 'pass' : 'fail')}${state}</div>
       <p>${esc(description || 'Select a node to edit it. Drag from its right port to another node to connect them.')}</p></section>
-      ${items
-        .map((n, i) => {
-          const index = catchAll(n);
-          return index >= 0 && index < n.edges.length - 1
-            ? `<button class="jump plain" data-index="${i}">${icon('right')}<span class="error">Review blocked branches · ${esc(nodeLabel(n))}</span></button>`
-            : '';
-        })
-        .join('')}
       ${report.ok && judgeNotice(this.flow) ? `<div class="judge-notice">${esc(judgeNotice(this.flow))}</div>` : ''}
       <section><h3>Nodes <span>${items.length}</span></h3>
       ${items.map((n, i) => `<button class="jump plain" data-index="${i}">${glyph(n)}<span>${esc(nodeLabel(n))}</span>${n.id === startId ? '<small>Start</small>' : ''}${icon('right')}</button>`).join('') || hint('No nodes yet.')}
@@ -265,16 +262,16 @@ export class InspectorView {
         this.app.graph.reveal(id);
       };
   }
-  judgePanel(node, open = false) {
+  judgePanel(node) {
     const j = node.judge || {};
     const defaultModel = this.flow.settings.judge?.model || 'Same as candidate';
     const mode = j.fixed || j.model ? 'fixed' : j.model == null ? 'inherit' : 'self';
-    return `<details class="judge-panel" ${open || usesJudge(node) ? 'open' : ''}>
-      <summary>${icon('model')} LLM judge <span id="judgeState"></span></summary>
-      <small>All branches from this node share one verdict.</small>
+    return `<details class="judge-panel" ${usesJudge(node) ? 'open' : ''}>
+      <summary>${icon('model')} LLM judge <span id="judgeState" class="judge-tag"></span></summary>
+      <small>One grade from 0 to 100 per reviewed answer, shared by all branches.</small>
       ${area('judgeRubric', 'Grading rubric', j.rubric, 4)}
       ${hint('Describe a complete answer and what earns partial credit.')}
-      ${num('judgePoints', 'Maximum judge points', j.points ?? 0, 'min="0" step="any" required')}
+      ${num('judgePoints', 'Judge points at 100/100', j.points ?? 0, 'min="0" step="any" required')}
       <small id="judgePointsHint"></small>
       ${select('judgeMode', 'Evaluator on this API', mode, { inherit: 'Flow · ' + defaultModel, self: 'Same as candidate', fixed: 'Another model' })}
       ${modelField('judgeModel', j.model, 'Enter or choose a model ID')}${modelOptions(this.app)}
@@ -297,12 +294,12 @@ export class InspectorView {
       const points = read($('judgePoints'));
       const approval = node.edges.some((e) => usesApproval(e.condition));
       $('judgeState').textContent =
-        points > 0 ? (approval ? '· Approval + points' : '· Points') : approval ? '· Approval' : '· Off';
+        points > 0 ? (approval ? 'Routing + points' : 'Points only') : approval ? 'Routing only' : 'Off';
       $('judgePointsHint').textContent =
         points > 0
-          ? `80/100 earns ${Math.round(points * 80) / 100} of ${points} points, plus fixed scores. Only the final attempt earns points.`
+          ? `Grade 80/100 earns ${judgePoints(80, points)} of ${points} pts, even if the branch needs a higher grade. Only the final attempt counts.`
           : approval
-            ? 'Approval only. Set a maximum above 0 to add points.'
+            ? 'Grades choose the branch. Set a maximum above 0 to award points too.'
             : 'Set points above 0 or choose LLM approval on a branch to enable judging.';
     };
     update();
@@ -331,21 +328,27 @@ export class InspectorView {
       end = n.type === 'end',
       code = n.type === 'code';
     const start = this.flow.startId === id;
+    const hasDefault = n.edges.some(isOtherwise);
     const attempts = num(
       'nodeMaxAttempts',
-      'Max attempts',
+      hasDefault ? 'Attempt counter budget' : 'Max attempts',
       n.maxAttempts,
       `min="1" placeholder="${esc(code ? 1 : this.flow.settings.defaultMaxAttempts)}"`,
     );
-    const blocked = catchAll(n);
-    const branchList = n.edges
-      .map(
-        (edge, i) => `<div class="branch-row">
-      <button class="plain btn-edit-edge" data-index="${i}"><strong>${i + 1}. ${esc(edge.label || describeCondition(edge.condition))}</strong>
-      <small>→ ${esc(this.targets[edge.to] || 'No target')}</small></button>
-      ${i ? `<button data-up="${i}" aria-label="Move branch ${i + 1} up" title="Move up">↑</button>` : ''}
-      </div>`,
-      )
+
+    const branchList = branchPlan(n.edges)
+      .map(({ edge, band, warning }, i) => {
+        const fallback = isOtherwise(edge);
+        const name = band ? `Grade ${band}` : describeCondition(edge.condition);
+        const title = fallback ? branchLabel(edge, n.edges) : `${i + 1}. ${edge.label || name}`;
+        const sub = (fallback ? band : edge.label) ? name + ' ' : '';
+        return `<div class="branch-row ${fallback ? 'otherwise' : ''}">
+      <button class="plain btn-edit-edge" data-index="${i}"><strong>${esc(title)}</strong>
+      <small>${esc(sub)}→ ${esc(this.targets[edge.to] || 'No target')}</small>
+      ${warning ? `<small class="error">${esc(warning)}</small>` : ''}</button>
+      ${i && !fallback ? `<button data-up="${i}" aria-label="Move branch ${i + 1} up" title="Move up">↑</button>` : ''}
+      </div>`;
+      })
       .join('');
     this.render(
       end ? 'Outcome' : code ? 'Code node' : 'Prompt node',
@@ -360,14 +363,15 @@ export class InspectorView {
           : area('nodePrompt', end ? 'Outcome note' : 'Prompt', n.prompt, 4) +
             (end ? '' : hint('Insert {{lastAnswer}}, {{attempt}} or a captured variable.'))
       }
-      ${pair(score('nodeScore', n), end ? select('nodeOutcome', 'Verdict', n.outcome, { '': 'End', pass: 'Pass', fail: 'Fail', neutral: 'Neutral' }) : attempts)}
+      ${!end && hasDefault ? score('nodeScore', n) : pair(score('nodeScore', n), end ? select('nodeOutcome', 'Verdict', n.outcome, { '': 'End', pass: 'Pass', fail: 'Fail', neutral: 'Neutral' }) : attempts)}
       ${
         end
           ? ''
-          : `<h3>Branches <button id="btnAddBranch">+ Add branch</button></h3>
-        ${blocked >= 0 && blocked < n.edges.length - 1 ? `<p class="error" id="blockedBranches">Branch ${blocked + 1} always matches. Later branches cannot run.</p><button id="fallbackLast">Move to last</button>` : hint('The first matching branch wins.')}${branchList}
+          : `${hint('Fixed points added whenever a branch is taken.')}<h3>Branches <button id="btnAddBranch">+ Add branch</button></h3>
+        ${hint(n.edges.length === 1 && hasDefault ? 'Continue after every answer.' : 'First match wins, from the top.' + (hasDefault ? ' Otherwise runs if none match.' : ''))}${branchList}
         ${this.judgePanel(n)}
-        <details><summary>Retries and context</summary>
+        <details><summary>${hasDefault ? 'Context' : 'Retries and context'}</summary>
+        ${hasDefault && !code ? attempts + hint('Used by {{budget}} and {{remaining}}. Otherwise skips automatic retries.') : ''}
         ${
           code
             ? ''
@@ -390,8 +394,10 @@ export class InspectorView {
     );
     const toggle = () => {
       if (end) return;
-      $('nodeFallbackTarget').parentElement.hidden = n.fallback !== 'goto';
-      $('nodeOnExhaustedTarget').parentElement.hidden = n.onExhausted !== 'goto';
+      for (const field of ['nodeRetryMemory', 'nodeFallback', 'nodeOnExhausted'])
+        if ($(field)) $(field).parentElement.hidden = hasDefault;
+      $('nodeFallbackTarget').parentElement.hidden = hasDefault || n.fallback !== 'goto';
+      $('nodeOnExhaustedTarget').parentElement.hidden = hasDefault || n.onExhausted !== 'goto';
     };
     toggle();
     this.bind(
@@ -468,12 +474,6 @@ export class InspectorView {
       this.app.changed();
       this.showNode(id);
     };
-    if ($('fallbackLast'))
-      $('fallbackLast').onclick = () => {
-        n.edges.push(n.edges.splice(blocked, 1)[0]);
-        this.app.changed();
-        this.showNode(id);
-      };
     $('btnAddBranch').onclick = () => this.app.connect(id, null);
     for (const el of this.body.querySelectorAll('.btn-edit-edge'))
       el.onclick = () => this.app.graph.selectEdge(n.edges[el.dataset.index].id, id);
@@ -491,34 +491,53 @@ export class InspectorView {
     const c = edge.condition;
     const group = c.all || c.any;
     const types = choices(CONDITION_TYPES);
+    const otherwise = isOtherwise(edge);
+    const invertedAlways = c.type === 'always' && c.negate;
+    if (!otherwise && source.edges.some(isOtherwise)) delete types.always;
+    if (invertedAlways) types.never = 'Never (inverted Always)';
     this.render(
       'Branch',
       `
-      ${hint('From ' + nodeLabel(source))}
+      ${hint('From ' + nodeLabel(source) + (otherwise ? '' : ' · Rule ' + (source.edges.indexOf(edge) + 1)))}
       ${select('edgeTarget', 'Target node', edge.to, this.targets)}
       ${text('edgeLabel', 'Label', edge.label, 'Use condition as label')}
-      ${select('condType', 'Match condition', group ? 'group' : c.type, group ? { group: 'Condition group', ...types } : types)}
+      ${select('condType', 'Match condition', group ? 'group' : invertedAlways ? 'never' : c.type, group ? { group: 'Condition group', ...types } : types)}
       <div id="condition"></div>
-      ${check('condNegate', 'Invert result', c.negate)}
+      ${c.type === 'always' ? '' : check('condNegate', c.type === 'judge' ? 'Match below the threshold instead' : 'Invert result', c.negate)}
+      <div id="routePreview" aria-live="polite"></div>
+      <div id="judgeLink" hidden>
+      <small>${icon('model')} ${esc(judgeModel(this.flow, source) || 'Same as candidate')}</small>
+      <button id="editNodeJudge">${String(source.judge?.rubric || '').trim() ? 'Edit node judge' : 'Set grading rubric'} →</button>
+      </div>
       ${score('edgeScore', edge)}
+      ${hint('Fixed points added only when this branch is taken.')}
       ${area('edgeInject', 'Prefix for next prompt', edge.inject, 2)}
       ${check('edgeResetAttempts', 'Reset attempts after taking branch', edge.resetAttempts !== false)}
       ${check('edgeResetContext', 'Clear conversation history', edge.resetContext)}
       `,
       '<button id="btnBackToNode">← Source node</button><button class="danger" id="btnDeleteEdge">Delete branch</button>',
     );
-    this.bind(edge, {
-      edgeTarget: 'to',
-      edgeLabel: 'label',
-      edgeScore: 'score',
-      edgeInject: 'inject',
-      edgeResetAttempts: 'resetAttempts',
-      edgeResetContext: 'resetContext',
-    });
+    this.bind(
+      edge,
+      {
+        edgeTarget: 'to',
+        edgeLabel: 'label',
+        edgeScore: 'score',
+        edgeInject: 'inject',
+        edgeResetAttempts: 'resetAttempts',
+        edgeResetContext: 'resetContext',
+      },
+      () => update(),
+    );
     $('btnBackToNode').onclick = () => this.app.graph.selectNode(from);
     $('btnDeleteEdge').onclick = () => this.app.remove();
     $('condType').onchange = (e) => {
-      edge.condition = { ...newCondition(e.target.value), negate: !!c.negate };
+      if (otherwise && /^otherwise$/i.test(edge.label)) edge.label = '';
+      edge.condition = {
+        ...newCondition(e.target.value),
+        negate: e.target.value !== 'always' && c.type !== 'always' && !!c.negate,
+      };
+      source.edges = orderedBranches(source.edges);
       this.app.changed();
       this.showEdge(edgeId, from);
       $('condType').focus();
@@ -531,9 +550,7 @@ export class InspectorView {
         area('groupRules', 'Rules (JSON array)', JSON.stringify(group, null, 2), 9) +
         '<button id="applyGroup">Apply rules</button><small id="groupStatus" role="status"></small>';
     else if (c.type === 'judge')
-      fields =
-        num('judgeThreshold', 'Approve at or above (0–100)', c.threshold, 'min="0" max="100" required') +
-        this.judgePanel(source, true);
+      fields = num('judgeThreshold', 'Grade threshold (0–100)', c.threshold, 'min="0" max="100" required');
     else if (c.type === 'numeric')
       fields =
         select('cNumOp', 'Comparison', c.op, choices(NUMERIC_OPS)) +
@@ -558,8 +575,24 @@ export class InspectorView {
       fields = area('cValuesArea', 'One match per line', c.values?.join('\n') ?? c.value);
     else if (c.type !== 'always') fields = text('cValue', 'Match text', c.value);
     if (meta?.fields.includes('caseSensitive')) fields += check('cCase', 'Case sensitive', c.caseSensitive);
-    $('condition').innerHTML = hint(meta?.hint || '') + fields;
-    if ($('judgeRubric')) this.bindJudge(source);
+    $('condition').innerHTML =
+      (otherwise && source.edges.length === 1
+        ? hint('Continue after every answer. If you add rules, this branch runs only when none match.')
+        : meta?.hint && !invertedAlways
+          ? hint(meta.hint)
+          : '') + fields;
+    $('editNodeJudge').onclick = () => {
+      this.app.graph.selectNode(from);
+      const rubric = $('judgeRubric');
+      rubric.closest('details').open = true;
+      const back = document.createElement('button');
+      back.id = 'backToRule';
+      back.textContent = '← Back to branch';
+      back.onclick = () => this.app.graph.selectEdge(edgeId, from);
+      rubric.closest('details').querySelector('summary').after(back);
+      rubric.focus({ preventScroll: true });
+      rubric.closest('details').scrollIntoView({ block: 'start' });
+    };
     if (group) {
       const status = $('groupStatus');
       $('groupRules').oninput = $('groupMode').onchange = () =>
@@ -576,15 +609,32 @@ export class InspectorView {
           delete c.any;
           c[mode] = rules;
           this.app.changed();
-          status.textContent = rules.some(usesApproval)
-            ? 'Rules applied. Set the shared judge rubric on the source node.'
-            : 'Rules applied.';
+          update();
+          status.textContent = 'Rules applied.';
         } catch (e) {
           status.textContent = e.message;
         }
       };
     }
+
     const update = () => {
+      $('judgeLink').hidden = !usesApproval(c);
+      const { band, warning, example } = branchPlan(source.edges).find((item) => item.edge === edge);
+      let preview = '';
+      if (warning) preview = `<small class="error">${esc(warning)}</small>`;
+      else if (otherwise && band)
+        preview = `<strong>Grade ${esc(band)} → ${esc(this.targets[edge.to] || 'No target')}</strong>`;
+      else if (c.type === 'judge' && !group) {
+        const range = band ? `Grade ${band}` : describeCondition(c);
+        const max = source.judge?.points || 0;
+        const grade = example ?? (c.negate ? c.threshold - 1 : c.threshold);
+        const award =
+          max > 0
+            ? `Grade ${grade}/100 earns ${judgePoints(grade, max)} of ${max} judge pts.`
+            : 'Routing only · 0 judge pts.';
+        preview = `<strong>${esc(range)} → ${esc(this.targets[edge.to] || 'No target')}</strong><small>${esc(award)}</small>`;
+      }
+      $('routePreview').innerHTML = preview;
       if ($('between')) {
         $('between').hidden = c.op !== 'between';
         $('cValue').parentElement.hidden = c.op === 'between';

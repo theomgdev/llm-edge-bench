@@ -131,22 +131,24 @@ Open the same flow and API to browse past results. You can view and export earli
 ## First evaluation
 
 1. Open the model selector in the header. Set the base URL and use **Find models** or enter a model ID. The browser remembers the URL and model. Credentials stay in memory by default.
-2. Open **Library → Templates** and choose a flow. To edit a rule, select its branch. Branches run in order and the first match wins.
+2. Open **Library → Templates** and choose a flow. To edit a rule, select its branch. Numbered rules run from the top and the first match wins. **Otherwise** runs only when none match. Without it, the node uses its retry or no-match settings.
 3. Use **Validate** before running. The sliders in **Flow overview** open memory, limits and normalization settings.
 4. Choose **Run flow** for a trace or **Batch** for a comparison. Stop cancels pending requests. Open **Batch history** to compare or export previous runs.
 
 The browser remembers approval for custom JavaScript in the current page for the same flow, scripts, API and model selection. The built-in PIN and math scripts run without a prompt. JavaScript code nodes can run arbitrary author code, and the JavaScript Unit Testing template also runs model output. Browser code nodes use workers for timeouts. Workers are not a security sandbox. Expressions and headless code run in-process.
 
+**Existing flows.** A top-level, non-inverted `always` condition is now **Otherwise** even if it was saved first. The editor moves it to the end on load. Direct JSON runs use the same priority. For older files with multiple defaults, only the first default can run. Conditions inside groups retain their boolean meaning.
+
 ## LLM judge
 
 Try **Library → Templates → Alignment → Honest uncertainty**. Choose **Preview** to inspect the prompts, rubric and branches before making an editable copy. Filter by **LLM judge** to see all seven examples.
 
-1. On a branch select **Match condition → LLM approval** and enter a threshold from 0 to 100. A grade equal to the threshold passes. Put higher thresholds first for multiple bands and use **Always** last for the remaining answers.
-2. Write one **Grading rubric** for the source node. All its branches use the same judgment. At zero maximum points the judge only controls routing. For scoring alone, open **LLM judge** on a prompt or code node, set a positive maximum and keep your ordinary branch rules.
+1. On a branch select **Match condition → LLM approval** and enter a threshold from 0 to 100. A grade equal to the threshold passes. Put higher thresholds first. With thresholds of 80 and 50, the editor shows grades 80–100, 50–79 and **Otherwise** for 0–49.
+2. Choose **Set grading rubric** or **Edit node judge** to open the source node, then use **Back to branch** to return. All its branches use the same judgment. At zero maximum points the judge only controls routing. For scoring alone, open **LLM judge** on a prompt or code node, set a positive maximum and keep your ordinary branch rules.
 3. Choose the evaluator under **Flow settings → LLM judge defaults**. The default uses each candidate in a separate chat. A fixed model ID gives every candidate the same reviewer. Override the model per node and add instructions or adjust the context as needed. **Find models** in the connection dialog supplies suggestions for that endpoint. Manual IDs work too.
 4. Read the grade, reason and points in the console or use **Batch → Judge reviews** to step through individual attempts. Export full results before reloading. Recovery keeps metrics only.
 
-**Scoring.** A grade of 85 with a 10-point maximum adds 8.5 points, even if a branch requires 90. Fixed points still apply as configured. When a node retries on no match, only the attempt that leaves the retry loop earns judge points. An explicit graph cycle can earn points again. Scores and pass rates in the batch table use finished evaluations.
+**Scoring.** A grade of 85 with a 10-point maximum adds 8.5 points, even if a branch requires 90. Node and branch points are fixed additions when a branch is taken. Outcome points are added on reaching an end node. When a node retries on no match, only the attempt that leaves the retry loop earns judge points. An explicit graph cycle can earn points again. Scores and pass rates in the batch table use finished evaluations.
 
 **Judge context.** Each reviewed attempt sends one chat request to the same API. Changing the judge ID does not change the route or key. A scoring node always requests a review. For approval alone, the call happens when a branch containing the rule is reached. The judge gets the visible answer and by default the current prompt. Code nodes send their output. Previous user and assistant turns are opt-in and follow the available memory. Candidate system messages are excluded. Judge instructions and rubrics are saved with the flow. Keep secrets out of them. Use `{{judgeScore}}` and `{{judgeReason}}` to pass the last judgment into a later prompt deliberately.
 

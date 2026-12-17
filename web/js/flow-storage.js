@@ -1,4 +1,5 @@
 import { createFlow, createNode, createEdge, NODE_TYPES } from '../core/engine.js';
+import { orderedBranches } from '../core/routing.js';
 
 const SAVED = 'llm_edge_bench_saved_flows';
 const CURRENT = 'llm_edge_bench_current_flow';
@@ -54,7 +55,13 @@ export function prepareFlow(data, asCopy = false) {
       edge.label = String(edge.label ?? '');
       return edge;
     });
-    const node = { ...createNode({ id, type: raw.type }), ...raw, id, type: raw.type ?? 'prompt', edges };
+    const node = {
+      ...createNode({ id, type: raw.type }),
+      ...raw,
+      id,
+      type: raw.type ?? 'prompt',
+      edges: orderedBranches(edges),
+    };
     if (![node.ui?.x, node.ui?.y].every(Number.isFinite) || !raw.ui) {
       node.ui = { x: (index % 3) * 420, y: Math.floor(index / 3) * 210 };
     }

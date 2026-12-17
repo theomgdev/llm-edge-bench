@@ -45,7 +45,7 @@ async () => {
   $('btnAddBranch').click();
   input('edgeTarget', 'q1');
   input('edgeLabel', 'self');
-  check(document.querySelector('g.selected .edge-label-text')?.textContent === 'self', 'selected edge lost');
+  check(document.querySelector('g.selected .edge-label-text')?.textContent === `${app.flow.nodes.q1.edges.length}. self`, 'selected edge lost');
   $('btnBackToNode').click();
   check(app.graph.selectedNodeId === 'q1' && !app.graph.selectedEdge, 'stale branch');
   $('copyNode').click();

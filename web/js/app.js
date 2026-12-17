@@ -1,5 +1,6 @@
 import { scriptApproval } from './trust.js';
 import { createNode, createEdge } from '../core/engine.js';
+import { isOtherwise } from '../core/routing.js';
 import { GraphView } from './graph.js';
 import { InspectorView, settings } from './inspector.js';
 import { ConsoleView } from './console-view.js';
@@ -152,8 +153,7 @@ class App {
     const n = this.flow.nodes[from];
     if (this.busy || !n || n.type === 'end') return;
     const edge = createEdge({ to });
-    // A catch-all would make a newly appended branch unreachable.
-    const fallback = n.edges.findIndex((e) => e.condition.type === 'always' && !e.condition.negate);
+    const fallback = n.edges.findIndex(isOtherwise);
     n.edges.splice(fallback < 0 ? n.edges.length : fallback, 0, edge);
     this.changed();
     this.graph.selectEdge(edge.id, from);

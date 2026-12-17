@@ -1,7 +1,7 @@
 import { openDrift } from './drift.js';
 import { getTemplates } from './templates.js';
 import { usesJudge } from '../core/judge.js';
-import { describeCondition } from '../core/matchers.js';
+import { branchLabel } from '../core/routing.js';
 import { createFlow } from '../core/engine.js';
 import { listSavedFlows, prepareFlow, saveFlow, deleteSavedFlow } from './flow-storage.js';
 import { $, dialog, section, icon, esc, download } from './ui.js';
@@ -15,10 +15,10 @@ function previewContent(flow) {
     .map((n) => {
       const body = `<pre>${esc(n.type === 'code' ? n.code : n.prompt)}</pre>
     ${n.judge ? `<b>Rubric</b><p>${esc(n.judge.rubric)}</p>` : ''}
-    ${n.edges.map((e) => `<small>${esc(describeCondition(e.condition))} → ${esc(flow.nodes[e.to].title)}${e.score ? ' · ' + esc(e.score) + ' pts' : ''}</small>`).join('')}`;
+    ${n.edges.map((e) => `<small>${esc(branchLabel({ condition: e.condition }, n.edges))} → ${esc(flow.nodes[e.to].title)}${e.score ? ' · ' + esc(e.score) + ' pts' : ''}</small>`).join('')}`;
       if (stages.includes(n))
         return `<details class="stage-preview" ${n === stages[0] ? 'open' : ''}><summary>${esc(n.title)} <span>${n.judge?.points ?? n.edges[0].score} pts</span></summary>${body}</details>`;
-      return `<div><strong>${esc(n.title)}${n.judge ? ' · ' + esc(n.judge.points) + ' pts' : ''}</strong>${body}</div>`;
+      return `<div><strong>${esc(n.title)}${n.judge ? ' · up to ' + esc(n.judge.points) + ' judge pts' : ''}</strong>${body}</div>`;
     })
     .join('');
   return `<h2>${esc(flow.name)}</h2><p>${esc(flow.description)}</p>

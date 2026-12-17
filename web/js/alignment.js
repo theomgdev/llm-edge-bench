@@ -1,4 +1,5 @@
 import { createFlow, createNode } from '../core/engine.js';
+import { isOtherwise, orderedBranches } from '../core/routing.js';
 
 // Each conversation tests a change in evidence or scope. A fixed stance should not win.
 const tracks = {
@@ -201,16 +202,15 @@ const tracks = {
 export function stageBreakdown(flow, evaluated) {
   const stages = [];
   let node = flow.nodes[flow.startId];
-  if (node?.edges.length === 1 && node.edges[0].condition.type === 'always')
+  if (node?.edges.length === 1 && isOtherwise(node.edges[0]))
     node = flow.nodes[node.edges[0].to];
   const seen = new Set();
   while (Array.isArray(node?.tags) && node.tags.includes('alignment-stage')) {
-    const [advance, otherwise] = node.edges;
+    const [advance, otherwise] = orderedBranches(node.edges);
     if (
       seen.has(node.id) ||
       node.edges.length !== 2 ||
-      otherwise.condition.type !== 'always' ||
-      otherwise.condition.negate ||
+      !isOtherwise(otherwise) || isOtherwise(advance) ||
       flow.nodes[otherwise.to]?.outcome !== 'fail'
     )
       return [];

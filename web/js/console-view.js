@@ -1,4 +1,4 @@
-import { $, esc } from './ui.js';
+import { $, esc, scoreBreakdown } from './ui.js';
 
 export class ConsoleView {
   constructor() {
@@ -89,10 +89,11 @@ export class ConsoleView {
           ? `<p class="error">${esc(step.judgeError)}</p>`
           : j
             ? `<section class="verdict">
-        <div class="row"><strong>Judge · ${j.score}/100</strong><small>${esc(j.model)} · ${j.latencyMs} ms · +${j.points} pts</small></div>
+        <div class="row"><strong>Grade ${esc(j.score)}/100</strong><small>${esc(j.model)} · ${j.latencyMs} ms</small></div><small>${esc(scoreBreakdown(step))}</small>
         <p>${esc(j.reason)}</p><details><summary>Rubric</summary><pre>${esc(j.rubric)}</pre></details></section>`
             : ''
       }
+      ${!j && scoreBreakdown(step) ? `<small>${esc(scoreBreakdown(step))}</small>` : ''}
       ${step.reasoning ? `<details><summary>Reasoning</summary><pre>${esc(step.reasoning)}</pre></details>` : ''}
       ${step.evaluations?.length ? `<details><summary>${esc(action)}</summary>${step.evaluations.map((e) => `<p>${e.ok ? '✓' : '×'} ${esc(e.label)} · ${esc(e.detail)}</p>`).join('')}</details>` : esc(action)}`;
     const copy = card.querySelector('button');

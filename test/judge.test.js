@@ -1,5 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { matchGroup } from '../web/core/matchers.js';
+import { branchPlan, isOtherwise } from '../web/core/routing.js';
 import { stageBreakdown } from '../web/js/alignment.js';
 import { getTemplates } from '../web/js/templates.js';
 import { prepareFlow } from '../web/js/flow-storage.js';
@@ -99,6 +101,8 @@ for (const f of tracks) {
     );
     const changed = structuredClone(f);
     changed.nodes.stage3.edges.reverse();
+    assert.deepEqual(stageBreakdown(changed, summarize(runs)), summary);
+    changed.nodes.stage3.edges[0].condition = { type: 'contains', value: 'other' };
     assert.deepEqual(stageBreakdown(changed, summarize(runs)), []);
   });
 }
@@ -217,9 +221,128 @@ test('nested inverted approval and ordinary rules, no extra call past the first 
   assert.equal((await runFlow(f, reviewer(59))).outcome, 'pass');
   assert.equal((await runFlow(f, reviewer(60))).outcome, 'fail');
   n.edges.unshift(n.edges.pop());
+  assert.equal((await runFlow(f, reviewer(59))).outcome, 'pass');
+  n.edges.splice(1, 0, { id: 'early', to: 'fail', condition: { type: 'equals', value: 'ok' } });
   const run = await runFlow(f, reviewer(59));
   assert.equal(run.usage.requests, 1);
   assert.equal(run.score, 0);
+});
+
+test('legacy Otherwise first, middle or last uses the same routes without mutating the source', async () => {
+  for (const position of [0, 1, 2]) {
+    const f = sample('review');
+    const edges = f.nodes.task.edges;
+    edges.splice(position, 0, edges.pop());
+    const snapshot = JSON.stringify(f);
+    const imported = prepareFlow(f);
+    assert.deepEqual(
+      imported.nodes.task.edges.map((e) => e.to),
+      ['pass', 'partial', 'fail'],
+    );
+    for (const flow of [f, imported]) {
+      for (const [score, outcome] of [
+        [100, 'pass'],
+        [80, 'pass'],
+        [79, 'neutral'],
+        [50, 'neutral'],
+        [49, 'fail'],
+      ]) {
+        const run = await runFlow(flow, reviewer(score));
+        assert.equal(run.outcome, outcome);
+        assert.equal(run.usage.judgeRequests, 1);
+        assert.equal(run.steps[0].evaluations.at(-1).ok, true);
+        assert.equal(run.steps[0].judge.maxPoints, 100);
+      }
+    }
+    assert.equal(JSON.stringify(f), snapshot);
+  }
+});
+
+test('grade ranges follow first-match priority, including inverted thresholds', async () => {
+  const f = sample('review');
+  const edges = f.nodes.task.edges;
+  assert.deepEqual(
+    branchPlan(edges).map((r) => r.band),
+    ['80–100', '50–79', '0–49'],
+  );
+  edges[0].condition.threshold = 50;
+  edges[1].condition.threshold = 80;
+  assert.match(branchPlan(edges)[1].warning, /Earlier rules/);
+  assert.ok(validateFlow(f).warnings.some((w) => w.includes('Earlier rules')));
+  assert.equal((await runFlow(f, reviewer(95))).outcome, 'pass');
+  edges[0].condition.negate = true;
+  edges[1].condition.negate = true;
+  assert.deepEqual(
+    branchPlan(edges).map((r) => r.band),
+    ['0–49', '50–79', '80–100'],
+  );
+  for (const [score, outcome] of [
+    [49, 'pass'],
+    [50, 'neutral'],
+    [79, 'neutral'],
+    [80, 'fail'],
+  ]) {
+    const run = await runFlow(f, reviewer(score));
+    assert.equal(run.outcome, outcome);
+    if (score === 80) assert.equal(run.steps[0].evaluations[1].detail, 'Grade 80 ≥ 80');
+  }
+});
+
+test('every pair of judge thresholds and polarities displays exactly the grades it routes', () => {
+  const rule = (threshold, negate) => ({ condition: { type: 'judge', threshold, negate } });
+  const otherwise = { condition: { type: 'always' } };
+  for (let a = 0; a <= 100; a++) {
+    for (let b = 0; b <= 100; b++) {
+      for (const [left, right] of [
+        [false, false],
+        [true, false],
+        [false, true],
+        [true, true],
+      ]) {
+        const plan = branchPlan([rule(a, left), otherwise, rule(b, right)]);
+        const grades = plan.map(() => []);
+        for (let score = 0; score <= 100; score++) {
+          const winner = plan.findIndex(({ edge }) => matchGroup('', edge.condition, '', { score }).ok);
+          grades[winner].push(score);
+        }
+        plan.forEach(({ band, warning, edge }, i) => {
+          const values = grades[i];
+          if (!values.length) return assert.ok(warning);
+          assert.equal(warning, undefined);
+          if (edge === otherwise && values.length === 101) return assert.equal(band, undefined);
+          const expected = values.length === 1 ? String(values[0]) : `${values[0]}–${values.at(-1)}`;
+          assert.equal(band, expected);
+        });
+      }
+    }
+  }
+});
+
+test('nested and inverted Always remain ordinary rules, duplicate defaults keep the first', async () => {
+  const f = sample();
+  const n = f.nodes.task;
+  n.judge.points = 0;
+  n.edges.unshift(n.edges.pop());
+  n.edges[1].condition = { any: [{ type: 'always' }] };
+  assert.equal(isOtherwise(n.edges[1]), false);
+  assert.equal((await runFlow(f, reviewer(0))).outcome, 'pass');
+  n.edges[1].condition = { type: 'always', negate: true };
+  assert.equal(isOtherwise(n.edges[1]), false);
+  assert.equal((await runFlow(f, reviewer(0))).outcome, 'fail');
+  n.edges.push({ id: 'extra', condition: { type: 'always' }, to: 'pass' });
+  assert.ok(validateFlow(f).warnings.some((w) => w.includes('Only the first Otherwise')));
+  assert.equal((await runFlow(f, reviewer(0))).outcome, 'fail');
+});
+
+test('a default route bypasses dormant retry targets until removed', async () => {
+  const f = sample();
+  const n = f.nodes.task;
+  n.fallback = n.onExhausted = 'goto';
+  n.fallbackTarget = n.onExhaustedTarget = null;
+  assert.deepEqual(validateFlow(f).errors, []);
+  assert.equal((await runFlow(f, reviewer(0))).outcome, 'fail');
+  n.edges.pop();
+  assert.equal(validateFlow(f).errors.length, 2);
 });
 
 test('score-only judging preserves rule verdicts and adds fixed points', async () => {
@@ -232,6 +355,8 @@ test('score-only judging preserves rule verdicts and adds fixed points', async (
   assert.equal(run.outcome, 'fail');
   assert.equal(run.score, 12.5);
   assert.equal(run.steps[0].judge.points, 8.5);
+  assert.equal(run.steps[0].nodePoints, 1);
+  assert.equal(run.steps[0].branchPoints, -2);
 });
 
 test('retries request fresh judgments without accumulating credit or leaking feedback', async () => {

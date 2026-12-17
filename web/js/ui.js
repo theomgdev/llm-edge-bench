@@ -29,6 +29,26 @@ const paths = {
   upload: 'M12 16V3m-5 5l5-5 5 5M3 14v6h18v-6',
   edit: 'M4 16L16 4l4 4-12 12H4z M13 7l4 4',
 };
+
+export function scoreBreakdown(step) {
+  const j = step.judge;
+  const parts = [];
+  if (j?.score != null && !step.judgeError) {
+    parts.push(
+      step.action === 'fallback:retry'
+        ? 'Retry · 0 judge pts'
+        : j.maxPoints === 0
+          ? 'Routing only · 0 judge pts'
+          : j.maxPoints == null
+            ? `${j.points} judge pts`
+            : `${j.score}% × ${j.maxPoints} = ${j.points} judge pts`,
+    );
+  }
+  if (step.nodePoints) parts.push(`${step.nodePoints} node pts`);
+  if (step.branchPoints) parts.push(`${step.branchPoints} branch pts`);
+  return parts.join(' · ');
+}
+
 export function icon(name) {
   return `<svg aria-hidden="true" class="icon" viewBox="0 0 24 24" fill="${['run', 'stop'].includes(name) ? 'currentColor' : 'none'}" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="${paths[name]}"/></svg>`;
 }

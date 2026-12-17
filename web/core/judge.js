@@ -1,5 +1,9 @@
 import { stripThinking } from './matchers.js';
 
+export function judgePoints(grade, maximum) {
+  return Math.round(grade * maximum) / 100;
+}
+
 export function usesApproval(c) {
   return c?.type === 'judge' || ['all', 'any'].some((k) => Array.isArray(c?.[k]) && c[k].some(usesApproval));
 }
@@ -9,7 +13,8 @@ export function usesJudge(node) {
 }
 
 export function judgeModel(flow, node) {
-  return (node.judge?.model ?? flow.settings?.judge?.model ?? '').trim();
+  const model = node.judge?.model ?? flow.settings?.judge?.model;
+  return typeof model === 'string' ? model.trim() : '';
 }
 
 export function judgeNotice(flow) {

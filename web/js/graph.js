@@ -11,10 +11,20 @@
  */
 
 import { usesJudge } from '../core/judge.js';
-import { describeCondition } from '../core/matchers.js';
+import { branchLabel, isOtherwise, branchPlan } from '../core/routing.js';
 import { nodeLabel } from '../core/engine.js';
 
 import { $, esc, icon, glyph, kind } from './ui.js';
+
+function graphBranches(edges) {
+  const numbered = edges.filter((e) => !isOtherwise(e)).length > 1;
+  return branchPlan(edges).map(({ edge, band }, index) => {
+    const prefix = numbered && !isOtherwise(edge) ? `${index + 1}. ` : '';
+    const label =
+      numbered && band && !edge.label && !isOtherwise(edge) ? `Grade ${band}` : branchLabel(edge, edges);
+    return { edge, caption: prefix + label };
+  });
+}
 
 export class GraphView {
   /**
@@ -94,9 +104,9 @@ export class GraphView {
         ${icon('right')}<p>${esc(node.type === 'end' ? (node.outcome || 'End') + ' · ' + node.score + ' pts' : node.type === 'code' ? node.code : node.prompt)}</p>`;
       heading.onclick = () => this.selectNode(node.id);
       card.append(heading);
-      for (const edge of node.edges) {
+      for (const { edge, caption } of graphBranches(node.edges)) {
         const btn = document.createElement('button');
-        btn.innerHTML = `<small>${esc(edge.label || describeCondition(edge.condition))}</small> → ${esc(nodeLabel(this.flow.nodes[edge.to]))}`;
+        btn.innerHTML = `<small>${esc(caption)}</small> → ${esc(nodeLabel(this.flow.nodes[edge.to]))}`;
         btn.onclick = () => this.selectEdge(edge.id, node.id);
         card.append(btn);
       }
@@ -200,7 +210,7 @@ export class GraphView {
           ${glyph(node)}
           <span>${end ? esc(node.outcome || 'Outcome') : node.type}</span>
           ${usesJudge(node) ? '<small class="judge-tag">Judge</small>' : ''}
-          ${end ? '' : `<span class="attempts" title="Maximum attempts">${icon('retry')}${esc(attempts)}×</span>`}
+          ${end || node.edges.some(isOtherwise) ? '' : `<span class="attempts" title="Maximum attempts">${icon('retry')}${esc(attempts)}×</span>`}
         </div>
         <div class="node-title">${esc(title)}</div>
         ${
@@ -254,11 +264,11 @@ export class GraphView {
 
     for (const node of Object.values(this.flow.nodes || {})) {
       const lanes = new Map();
-      for (const edge of node.edges || []) {
+      for (const { edge, caption } of graphBranches(node.edges)) {
         if (!edge.to || !this.flow.nodes[edge.to]) continue;
         const lane = lanes.get(edge.to) || 0;
         lanes.set(edge.to, lane + 1);
-        const g = this.#createEdgeGroup(node.id, edge, lane);
+        const g = this.#createEdgeGroup(node.id, edge, lane, caption);
         if (g.classList.contains('loop')) layer.prepend(g);
         else layer.appendChild(g);
       }
@@ -266,7 +276,7 @@ export class GraphView {
     this.#updateEdgeStyles();
   }
 
-  #createEdgeGroup(fromNodeId, edge, lane) {
+  #createEdgeGroup(fromNodeId, edge, lane, rawLabel) {
     const g = document.createElementNS('http://www.w3.org/2000/svg', 'g');
     g.dataset.edgeId = edge.id;
     g.dataset.fromNode = fromNodeId;
@@ -298,9 +308,8 @@ export class GraphView {
     g.setAttribute('tabindex', '0');
     g.setAttribute(
       'aria-label',
-      `${nodeLabel(this.flow.nodes[fromNodeId])} to ${nodeLabel(target)} · ${edge.label || describeCondition(edge.condition)}`,
+      `${nodeLabel(this.flow.nodes[fromNodeId])} to ${nodeLabel(target)} · ${rawLabel}`,
     );
-    const rawLabel = edge.label || describeCondition(edge.condition);
     const limit = loop ? 26 : Math.max(5, Math.min(24, Math.floor((Math.abs(p2.x - p1.x) - 38) / 7.2)));
     const labelText = rawLabel.length > limit ? rawLabel.slice(0, limit - 1) + '…' : rawLabel;
     if (labelText) {
@@ -381,8 +390,8 @@ export class GraphView {
     const gap = b.y - a.y;
     if (dx < -320 && gap >= 230 && gap <= 320 && !lane) {
       const y = (a.y + b.y) / 2;
-      const d = `M${a.x} ${a.y} q40 0 40 40 V${y-32} q0 32 -32 32
-        H${b.x-8} q-32 0 -32 32 V${b.y-40} q0 40 40 40`;
+      const d = `M${a.x} ${a.y} q40 0 40 40 V${y - 32} q0 32 -32 32
+        H${b.x - 8} q-32 0 -32 32 V${b.y - 40} q0 40 40 40`;
       return { d, mid: { x, y } };
     }
     // Send reciprocal links on opposite sides of a vertical pair.
@@ -513,6 +522,7 @@ export class GraphView {
       layers.set(id, Math.max(layers.get(id) || 0, depth));
       const n = this.flow.nodes[id];
       for (const e of n.edges || []) if (e.to) queue.push({ id: e.to, depth: depth + 1 });
+      if (n.edges.some(isOtherwise)) continue;
       if (n.onExhausted === 'goto') queue.push({ id: n.onExhaustedTarget, depth: depth + 1 });
       if (n.fallback === 'goto') queue.push({ id: n.fallbackTarget, depth: depth + 1 });
     }

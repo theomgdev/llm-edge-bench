@@ -784,6 +784,14 @@ h3 button {
 #inspector.collapsed > :not(.inspector-header) {
   display: none;
 }
+#inspectorBody > small {
+  display: block;
+  margin: 0 0 10px;
+}
+#inspectorBody .field:has(+ small),
+#inspectorBody .pair:has(+ small) .field {
+  margin-bottom: 4px;
+}
 .branch-row {
   justify-content: space-between;
   border-bottom: 1px solid var(--line);
@@ -1571,6 +1579,56 @@ th {
   white-space: pre-line;
   font-size: 13px;
   padding-block: 12px;
+}
+.judge-panel {
+  background: white;
+  border-color: var(--line);
+}
+.judge-panel > summary {
+  color: var(--ink);
+}
+#judgeState {
+  display: inline-block;
+  margin-left: 4px;
+}
+.judge-panel > summary .icon,
+#judgeLink .icon {
+  color: var(--accent);
+}
+#judgeLink,
+#routePreview:not(:empty) {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 6px;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+  padding: 10px 0;
+}
+#judgeLink {
+  margin-bottom: 14px;
+  border-block: 1px solid var(--line);
+}
+#judgeLink small {
+  min-width: 0;
+  flex: 1 1 95px;
+}
+#judgeLink .icon {
+  vertical-align: middle;
+}
+#editNodeJudge,
+#backToRule {
+  color: var(--accent);
+  font-size: 12px;
+}
+#routePreview:not(:empty) {
+  padding: 10px 12px;
+  background: #f7f8fa;
+  border-radius: 8px;
+}
+.branch-row.otherwise strong {
+  color: var(--muted);
 }
 .judge-panel summary .icon {
   vertical-align: middle;
