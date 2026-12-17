@@ -498,6 +498,7 @@ export function editConnection(runner, repair) {
       }
       const models = await client.listModels(signal);
       if (signal.aborted) return;
+      runner.catalog = { baseUrl: client.baseUrl, models };
       $('modelsDataList').replaceChildren(...models.map((m) => new Option(m, m)));
       status.textContent = models.length
         ? 'Model list received. Chat access is still untested.'

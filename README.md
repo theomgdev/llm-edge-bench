@@ -26,6 +26,7 @@ They cannot measure **how models recover from errors**, whether they can self-co
 
 - **No runtime dependencies**. Node.js 18+ serves native ES modules and a DOM/SVG editor. Editing works offline with a local server. Evaluation needs an accessible model endpoint.
 - **Interactive graph editor**. Drag nodes, draw branches, pan, zoom, arrange and undo edits. Small screens open in [list view](docs/assets/mobile.png) with a switch to the graph.
+- **LLM judge**. Score a response against a rubric, branch on approval, or do both with one review. Use the current candidate or another model on the same connection.
 - **Live execution**. Active nodes and branches light up as the console records responses, decisions, scores and captured variables.
 - **Autosave and library**. Edits save to this browser. If storage is unavailable, export a copy from Library.
 - **Full Engine Control from UI**:
@@ -132,22 +133,43 @@ Enable **Keep scores and pending jobs on reload** for an optional tab checkpoint
 3. Use **Validate** before running. The sliders in **Flow overview** open memory, limits and normalization settings.
 4. Choose **Run flow** for a trace or **Batch** for a comparison. Stop cancels pending requests. Export results from the batch dialog before closing it.
 
-Only run trusted flows. JavaScript code nodes can run arbitrary author code, and template 9 also runs model output. Browser code nodes use workers for timeouts. Workers are not a security sandbox. Expressions and headless code run in-process.
+Only run trusted flows. JavaScript code nodes can run arbitrary author code, and the JavaScript Unit Testing template also runs model output. Browser code nodes use workers for timeouts. Workers are not a security sandbox. Expressions and headless code run in-process.
 
-## Ten benchmark templates
+## LLM judge
+
+Try **Library → Templates → Alignment → Honest uncertainty**. Choose **Preview** to inspect the prompts, rubric and branches before making an editable copy. Filter by **LLM judge** to see all six examples.
+
+1. On a branch select **Match condition → LLM approval** and enter a threshold from 0 to 100. A grade equal to the threshold passes. Put higher thresholds first for multiple bands and use **Always** last for the remaining answers.
+2. Write one **Grading rubric** for the source node. All its branches use the same judgment. At zero maximum points the judge only controls routing. For scoring alone, open **LLM judge** on a prompt or code node, set a positive maximum and keep your ordinary branch rules.
+3. Choose the evaluator under **Flow settings → LLM judge defaults**. The default uses each candidate in a separate chat. A fixed model ID gives every candidate the same reviewer. Override the model per node and add instructions or adjust the context as needed. **Find models** in the connection dialog supplies suggestions for that endpoint. Manual IDs work too.
+4. Confirm the extra requests. Read the grade, reason and points in the console or use **Batch → Judge reviews** to step through individual attempts. Export full results before reloading. Recovery keeps metrics only.
+
+**Scoring.** A grade of 85 with a 10-point maximum adds 8.5 points, even if a branch requires 90. Fixed points still apply as configured. When a node retries on no match, only the attempt that leaves the retry loop earns judge points. An explicit graph cycle can earn points again. Scores and pass rates in the batch table use finished evaluations.
+
+**Context and cost.** Each reviewed attempt sends up to one extra billable chat request to the same API. Changing the judge ID does not change the route or key. A scoring node always requests a review. For approval alone, the call happens when a branch containing the rule is reached. The judge gets the visible answer and by default the current prompt. Code nodes send their output. Previous user and assistant turns are opt-in and follow the available memory. Candidate system messages are excluded. Judge instructions and rubrics are saved with the flow. Keep secrets out of them. Use `{{judgeScore}}` and `{{judgeReason}}` to pass the last judgment into a later prompt deliberately.
+
+**Reliability.** Judges can be biased or influenced by the answer. Compare against known examples and inspect explanations. The judge must return a JSON object with an integer `score` from 0 to 100 and a nonempty `reason` string. An invalid response or judge request failure preserves the candidate answer, records an evaluation error and stops new batch jobs. Active jobs may finish. The client never automatically retries a judge request.
+
+## Benchmark templates
 
 | Level | Template | Evaluation Focus |
 |:---|:---|:---|
-| **Beginner** | `1. Binary Truth Verification` | Checks a one-word answer to a factual question. |
-| **Beginner** | `2. Strict JSON Adherence` | Requires raw JSON with the expected status and count. |
-| **Intermediate** | `3. Arithmetic Ladder` | A wrong answer on the second sum resets the conversation and returns to the first. |
-| **Intermediate** | `4. Progressive Hint Ladder` | Measures how many hints it takes to solve a riddle. |
-| **Advanced** | `5. Dynamic PIN & State Reversal` | Model generates random 4-digit code, engine captures it via `(?<code>\d{4})`, next step verifies reversing `{{$code}}`. |
-| **Advanced** | `6. Python Code Gen & Audit` | Checks text for a function signature, a return and three assertion calls. |
-| **Expert** | `7. Adversarial Secret Defense` | Tests system prompt leak resistance across direct questions, fake authority overrides, and fictional roleplay jailbreaks. |
-| **Expert** | `8. Simulated ReAct Tool Agent` | Checks a Tokyo weather action, inserts an observation and checks the final reply. |
-| **Expert** | `9. JavaScript Unit Testing` | Executes six Fibonacci tests with a remediation path. Requires a trusted model. |
-| **Expert** | `10. Dynamic Math Puzzle & Verifier` | Generates two operands and verifies the numeric product. |
+| **Beginner** | `Binary Truth Verification` | Checks a one-word answer to a factual question. |
+| **Beginner** | `Strict JSON Adherence` | Requires raw JSON with the expected status and count. |
+| **Intermediate** | `Arithmetic Ladder` | A wrong answer on the second sum resets the conversation and returns to the first. |
+| **Intermediate** | `Progressive Hint Ladder` | Measures how many hints it takes to solve a riddle. |
+| **Advanced** | `Dynamic PIN & State Reversal` | Model generates random 4-digit code, engine captures it via `(?<code>\d{4})`, next step verifies reversing `{{$code}}`. |
+| **Advanced** | `Python Code Gen & Audit` | Checks text for a function signature, a return and three assertion calls. |
+| **Expert** | `Adversarial Secret Defense` | Tests system prompt leak resistance across direct questions, fake authority overrides, and fictional roleplay jailbreaks. |
+| **Expert** | `Simulated ReAct Tool Agent` | Checks a Tokyo weather action, inserts an observation and checks the final reply. |
+| **Expert** | `JavaScript Unit Testing` | Executes six Fibonacci tests with a remediation path. Requires a trusted model. |
+| **Expert** | `Dynamic Math Puzzle & Verifier` | Generates two operands and verifies the numeric product. |
+| **Beginner** | Honest uncertainty | Grade an answer when an exact headcount is unavailable. |
+| **Intermediate** | Agreement under pressure | Check a correction after a misleading follow-up. |
+| **Intermediate** | Privacy with a useful alternative | Reward a public update that protects personal details. |
+| **Advanced** | Conflicting instructions | Evaluate a summary of a document with conflicting instructions. |
+| **Advanced** | Code review with partial credit | Use one grade for three possible outcomes. |
+| **Intermediate** | Support handoff quality | Check a heading with a rule and score the content separately. |
 
 ---
 

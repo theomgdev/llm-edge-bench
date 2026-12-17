@@ -20,7 +20,12 @@ function compact(run) {
     durationMs,
     httpStatus,
     errorCode,
-    usage: { requests: run.usage?.requests, totalTokens: run.usage?.totalTokens },
+    usage: {
+      requests: run.usage?.requests,
+      totalTokens: run.usage?.totalTokens,
+      judgeRequests: run.usage?.judgeRequests,
+      judgeTokens: run.usage?.judgeTokens,
+    },
     steps: run.steps?.map((s) => (s.action === 'fallback:retry' ? { action: s.action } : {})),
     visits: run.visits,
     summaryOnly: true,

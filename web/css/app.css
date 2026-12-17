@@ -1509,3 +1509,172 @@ th {
 #modalCard .library-actions {
   flex-wrap: wrap;
 }
+.judge-panel,
+.verdict,
+.judge-notice {
+  background: #f6f5ff;
+  border: 1px solid #dfdcfb;
+  border-radius: 10px;
+  padding: 6px 12px;
+  margin: 14px 0;
+  overflow-wrap: anywhere;
+}
+.judge-notice {
+  white-space: pre-line;
+  font-size: 13px;
+  padding-block: 12px;
+}
+.judge-panel summary .icon {
+  vertical-align: middle;
+  margin: 0 4px;
+}
+.judge-panel .field {
+  margin: 12px 0 5px;
+}
+.judge-tag {
+  color: #5946cd;
+  background: var(--soft);
+  padding: 2px 7px;
+  border-radius: 5px;
+  font-size: 11px;
+  font-weight: 600;
+}
+.verdict strong {
+  color: var(--accent);
+}
+dialog.wide:has(#libraryBrowse) {
+  width: min(1000px, 94vw);
+  height: min(820px, 92dvh);
+}
+.library-tools {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 18px;
+}
+.library-tools .tabs {
+  margin: 0;
+}
+.library-tools .tabs button {
+  transition: none;
+}
+.library-filters,
+#categories,
+.template-meta,
+.template-meta span:first-child {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.library-filters select {
+  width: auto;
+  flex: none;
+}
+#categories {
+  flex-wrap: wrap;
+  margin: 14px 0 10px;
+  gap: 6px;
+}
+#categories button {
+  border-radius: 99px;
+  min-height: 32px;
+  padding: 0 12px;
+}
+#categories [aria-pressed='true'] {
+  background: var(--ink);
+  color: white;
+  border-color: var(--ink);
+}
+.template-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(270px, 100%), 1fr));
+  gap: 14px;
+}
+.template-card {
+  display: flex;
+  flex-direction: column;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 13px;
+  box-shadow: var(--shadow);
+  min-width: 0;
+  --tone: #3864ad;
+}
+.template-card[data-category='Alignment'] {
+  --tone: var(--green);
+}
+.template-card[data-category='Code'] {
+  --tone: #a24c17;
+}
+.template-card[data-category='Reasoning'] {
+  --tone: #5847ba;
+}
+.template-card[data-category='Agents'] {
+  --tone: #a3356e;
+}
+.template-meta {
+  justify-content: space-between;
+  margin-bottom: 14px;
+  color: var(--tone);
+  font-size: 12px;
+  font-weight: 650;
+}
+.template-meta .icon {
+  width: 29px;
+  height: 29px;
+  padding: 5px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--tone) 10%, white);
+}
+.template-card > strong {
+  font-size: 16px;
+  line-height: 1.35;
+  letter-spacing: -0.25px;
+}
+.template-card p {
+  font-size: 13px;
+}
+.template-card > small {
+  margin-top: auto;
+  padding: 4px 0 12px;
+}
+.template-card .row {
+  justify-content: space-between;
+  align-items: start;
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+  flex-wrap: wrap;
+}
+.template-card .preview-template {
+  color: var(--accent);
+  padding: 0;
+}
+#templatePreview > div:not(.library-tools) {
+  border-top: 1px solid var(--line);
+  padding-block: 10px;
+  font-size: 13px;
+}
+#templatePreview pre,
+#templatePreview small {
+  display: block;
+  margin: 6px 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.template-card button {
+  font-size: 12px;
+  min-height: 34px;
+}
+@media (max-width: 520px) {
+  .library-filters {
+    flex-wrap: wrap;
+  }
+  .library-filters select {
+    width: 100%;
+  }
+  .template-card {
+    padding: 13px;
+  }
+}

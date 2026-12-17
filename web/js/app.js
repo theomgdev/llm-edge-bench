@@ -52,7 +52,8 @@ class App {
   }
   fromTemplate(template) {
     const flow = prepareFlow(structuredClone(template), true);
-    flow.name = template.name.replace(/^\d+\.\s*/, '').replace(/\s*\[[^\]]+\]$/, '');
+    delete flow.level;
+    delete flow.category;
     return flow;
   }
   trusted() {

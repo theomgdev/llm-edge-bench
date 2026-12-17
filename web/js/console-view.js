@@ -57,11 +57,16 @@ export class ConsoleView {
     chip.textContent = step.nodeTitle;
     $('pathChips').append(chip);
     if (step.type === 'prompt') this.requests++;
+    if (step.judge) {
+      this.requests++;
+      this.tokens += step.judge.usage?.totalTokens || 0;
+    }
     this.tokens += step.usage?.totalTokens || 0;
     this.score += step.score || 0;
     this.metrics();
     const card = document.createElement('article');
     card.className = 'step-card';
+    const j = step.judge;
     const action =
       step.action === 'edge'
         ? '→ ' + step.matchedLabel
@@ -71,12 +76,23 @@ export class ConsoleView {
               'fallback:retry': 'No match · retrying',
               'fallback:goto': 'No match · switching nodes',
               'fallback:stop': 'No match · stopped',
+              'judge:stopped': 'Evaluation interrupted',
+              'judge:error': 'Judgment unavailable',
             }[step.action];
     card.innerHTML = `<div class="row"><strong>${esc(step.nodeTitle)}</strong>
       <small>${step.type === 'end' ? esc(step.outcome) : `${step.type} · attempt ${step.attempt} · ${step.latencyMs} ms`} · ${step.score || 0} pts</small></div>
       <pre>${esc(step.prompt || step.note)}</pre>
       ${step.answer != null && !step.error ? `<div class="row"><pre>${esc(step.answer || '(empty answer)')}</pre><button class="btn-copy-answer">Copy</button></div>` : ''}
       ${step.error ? `<p class="error">${esc(step.error)}</p>` : ''}
+      ${
+        step.judgeError
+          ? `<p class="error">${esc(step.judgeError)}</p>`
+          : j
+            ? `<section class="verdict">
+        <div class="row"><strong>Judge · ${j.score}/100</strong><small>${esc(j.model)} · ${j.latencyMs} ms · +${j.points} pts</small></div>
+        <p>${esc(j.reason)}</p><details><summary>Rubric</summary><pre>${esc(j.rubric)}</pre></details></section>`
+            : ''
+      }
       ${step.reasoning ? `<details><summary>Reasoning</summary><pre>${esc(step.reasoning)}</pre></details>` : ''}
       ${step.evaluations?.length ? `<details><summary>${esc(action)}</summary>${step.evaluations.map((e) => `<p>${e.ok ? '✓' : '×'} ${esc(e.label)} · ${esc(e.detail)}</p>`).join('')}</details>` : esc(action)}`;
     const copy = card.querySelector('button');
@@ -98,7 +114,13 @@ export class ConsoleView {
     $('metDuration').textContent = ((run.durationMs || 0) / 1000).toFixed(1) + 's';
     const summary = document.createElement('p');
     summary.className = run.status === 'error' ? 'error' : '';
-    if (run.errorCode && repair) {
+    if (run.usage) {
+      this.requests = run.usage.requests;
+      this.tokens = run.usage.totalTokens;
+      this.metrics();
+    }
+    if (run.errorCode === 'judge') summary.textContent = 'Review the judge settings on the last step.';
+    else if (run.errorCode && repair) {
       const button = document.createElement('button');
       button.textContent = 'Fix connection';
       button.onclick = repair;
@@ -106,6 +128,9 @@ export class ConsoleView {
     } else summary.textContent = run.stopReason;
     this.feed.append(summary);
     this.feed.scrollTop = this.feed.scrollHeight;
+    const lastVerdict = [...this.feed.querySelectorAll('.verdict')].at(-1);
+    if (lastVerdict && run.steps?.at(-2)?.judge && run.steps.at(-1).type === 'end')
+      lastVerdict.scrollIntoView({ block: 'nearest' });
     try {
       $('varsPre').textContent = JSON.stringify(run.vars || {}, null, 2);
     } catch {

@@ -305,13 +305,18 @@ export function match(text, cond = {}) {
 }
 
 /** Condition group: { all:[...] }, { any:[...] }, or a plain condition. */
-export function matchGroup(text, cond = {}, original = text) {
+export function matchGroup(text, cond = {}, original = text, verdict) {
   const all = Array.isArray(cond.all);
   if (!all && !Array.isArray(cond.any)) {
+    if (cond.type === 'judge') {
+      if (!verdict) return { ok: false, error:'missing_judge', detail:'No judge verdict' };
+      const approved = verdict.score >= cond.threshold;
+      return { ok: cond.negate ? !approved : approved, detail: `Judge ${verdict.score} ${cond.negate ? '<' : '≥'} ${cond.threshold}` };
+    }
     // Don't lowercase captures, case-sensitive literals or structured data.
     return match(cond.caseSensitive || ['regex', 'json'].includes(cond.type) ? original : text, cond);
   }
-  const parts = (all ? cond.all : cond.any).map(c => matchGroup(text, c, original));
+  const parts = (all ? cond.all : cond.any).map(c => matchGroup(text, c, original, verdict));
   const error = parts.length ? parts.find(p => p.error)?.error : 'empty group';
   const hit = all ? parts.every(p => p.ok) : parts.some(p => p.ok);
   const ok = !error && (cond.negate ? !hit : hit);
@@ -334,6 +339,7 @@ export function describeCondition(cond = {}) {
   if (Array.isArray(cond.all)) return n + cond.all.map(describeCondition).join(' AND ');
   if (Array.isArray(cond.any)) return n + cond.any.map(describeCondition).join(' OR ');
   switch (cond.type) {
+    case 'judge': return `Judge ${cond.negate ? '<' : '≥'} ${cond.threshold}`;
     case 'always': return n + 'always';
     case 'contains': return `${n}contains "${cond.value}"`;
     case 'word': return `${n}word "${cond.value}"`;
@@ -356,6 +362,7 @@ export function describeCondition(cond = {}) {
 
 /** The `fields` list drives the UI: each type renders only what it uses. */
 export const CONDITION_TYPES = [
+  { id: 'judge', label: 'LLM approval', hint: 'Match when the judge score reaches your threshold.', fields: ['threshold'] },
   { id: 'contains', label: 'Contains', hint: 'The answer includes this text', fields: ['value', 'caseSensitive'] },
   { id: 'word', label: 'Whole word', hint: 'Word-boundary search: "4" will not match "14"', fields: ['value', 'caseSensitive'] },
   { id: 'equals', label: 'Equals', hint: 'The entire answer equals this', fields: ['value', 'caseSensitive'] },

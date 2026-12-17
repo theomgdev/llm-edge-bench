@@ -1,6 +1,7 @@
 import { CONDITION_TYPES, NUMERIC_OPS, NUMERIC_WHICH, describeCondition } from '../core/matchers.js';
 import { createFlow, nodeLabel, validateFlow } from '../core/engine.js';
 import { checkCondition } from '../core/validation.js';
+import { usesJudge, judgeNotice, usesApproval } from '../core/judge.js';
 import { executeCode } from '../core/code.js';
 import { $, icon, glyph, esc, dialog, section } from './ui.js';
 
@@ -29,7 +30,8 @@ const select = (id, name, v, opts) =>
 const check = (id, name, v) =>
   `<label class="check"><input type="checkbox" id="${id}" ${v ? 'checked' : ''}>${name}</label>`;
 const hint = (msg) => `<small>${esc(msg)}</small>`;
-const score = (id, n) => num(id, 'Score', n.score ?? 0, 'step="any" required');
+const score = (id, n) =>
+  num(id, n.type === 'end' ? 'Score' : 'Fixed points', n.score ?? 0, 'step="any" required');
 const pos = 'min="1" required';
 const read = (el) =>
   el.type === 'checkbox'
@@ -39,6 +41,20 @@ const read = (el) =>
         ? null
         : Number(el.value)
       : el.value;
+
+function modelOptions(app, id = 'judgeChoices') {
+  const { catalog, config } = app.runner;
+  const ids = catalog?.baseUrl === config.baseUrl.replace(/\/+$/, '') ? catalog.models : [];
+  return `<datalist id="${id}">${[...new Set([config.model, ...ids])].map((id) => `<option value="${esc(id)}"></option>`).join('')}</datalist>`;
+}
+
+function modelField(id, value, placeholder) {
+  return label(
+    id,
+    'Judge model ID',
+    `<input id="${id}" list="${id === 'setJudgeModel' ? 'flowJudgeChoices' : 'judgeChoices'}" value="${esc(value)}" placeholder="${esc(placeholder)}">`,
+  );
+}
 
 export function settings(app, reset = false) {
   const s = reset ? createFlow().settings : structuredClone(app.flow.settings);
@@ -51,6 +67,13 @@ export function settings(app, reset = false) {
       `
     ${area('description', 'Description', app.flow.description, 2)}
     ${area('setSysPrompt', 'System prompt', s.systemPrompt)}
+    <details id="flowJudge"><summary>LLM judge defaults</summary>
+      <p>Apply to all judged nodes. Leave the ID empty to let each candidate review its own answer in a fresh chat.</p>
+      ${modelField('setJudgeModel', s.judge?.model, 'Same as candidate')}${modelOptions(app, 'flowJudgeChoices')}
+      ${area('setJudgeSystem', 'Judge system prompt', s.judge?.systemPrompt, 3)}
+      ${num('setJudgeTemp', 'Judge temperature', s.judge?.temperature, 'min="0" max="2" step="any" placeholder="Provider default"')}
+      ${hint('Uses the current API. Use a fixed judge for consistent batch comparisons.')}
+    </details>
     <h3>Execution limits</h3>
     ${pair(num('setMaxSteps', 'Max steps', s.maxSteps, pos), num('setMaxMs', 'Time limit (ms)', s.maxMs, pos + ' max="2147483647"'))}
     ${pair(num('setDefaultAttempts', 'Attempts per prompt', s.defaultMaxAttempts, pos), num('setTemp', 'Temperature', s.params?.temperature, 'min="0" max="2" step="any"'))}
@@ -92,6 +115,7 @@ export function settings(app, reset = false) {
     $('description').value = description;
   };
   $('btnSaveFlowSettings').onclick = () => {
+    if (!$('setJudgeTemp').validity.valid) $('flowJudge').open = true;
     if ([...modal.querySelectorAll('input')].some((el) => !el.reportValidity())) return;
     const get = (id) => read($(id));
     Object.assign(s, {
@@ -122,6 +146,13 @@ export function settings(app, reset = false) {
         punctuation: get('normPunctuation'),
       },
     });
+    const judge = {
+      model: get('setJudgeModel').trim(),
+      systemPrompt: get('setJudgeSystem'),
+      temperature: get('setJudgeTemp'),
+    };
+    if (judge.model || judge.systemPrompt || judge.temperature != null) s.judge = judge;
+    else delete s.judge;
     if (s.params.temperature === null) delete s.params.temperature;
     app.flow.description = get('description');
     app.flow.settings = s;
@@ -132,6 +163,7 @@ export function settings(app, reset = false) {
 }
 
 function newCondition(type) {
+  if (type === 'judge') return { type, threshold: 80 };
   if (type === 'numeric') return { type, value: 0, op: 'eq', min: 0, max: 10, which: 'any' };
   if (type === 'length') return { type, min: 0 };
   if (type === 'always') return { type };
@@ -208,6 +240,7 @@ export class InspectorView {
       `
       <section class="summary"><div class="health ${report.errors.length ? 'bad' : report.warnings.length ? 'warn' : ''}">${icon(report.ok ? 'pass' : 'fail')}${state}</div>
       <p>${esc(description || 'Select a node to edit it. Drag from its right port to another node to connect them.')}</p></section>
+      ${report.ok && judgeNotice(this.flow) ? `<div class="judge-notice">${esc(judgeNotice(this.flow))}</div>` : ''}
       <section><h3>Nodes <span>${items.length}</span></h3>
       ${items.map((n, i) => `<button class="jump plain" data-index="${i}">${glyph(n)}<span>${esc(nodeLabel(n))}</span>${n.id === startId ? '<small>Start</small>' : ''}${icon('right')}</button>`).join('') || hint('No nodes yet.')}
       </section>
@@ -220,6 +253,67 @@ export class InspectorView {
         this.app.graph.selectNode(id);
         this.app.graph.reveal(id);
       };
+  }
+  judgePanel(node, open = false) {
+    const j = node.judge || {};
+    const defaultModel = this.flow.settings.judge?.model || 'Same as candidate';
+    const mode = j.fixed || j.model ? 'fixed' : j.model == null ? 'inherit' : 'self';
+    return `<details class="judge-panel" ${open || usesJudge(node) ? 'open' : ''}>
+      <summary>${icon('model')} LLM judge <span id="judgeState"></span></summary>
+      <small>One extra paid call per judged attempt. All branches from this node share the verdict.</small>
+      ${area('judgeRubric', 'Grading rubric', j.rubric, 4)}
+      ${hint('Describe a complete answer and what earns partial credit.')}
+      ${num('judgePoints', 'Maximum judge points', j.points ?? 0, 'min="0" step="any" required')}
+      <small id="judgePointsHint"></small>
+      ${select('judgeMode', 'Evaluator on this API', mode, { inherit: 'Flow · ' + defaultModel, self: 'Same as candidate', fixed: 'Another model' })}
+      ${modelField('judgeModel', j.model, 'Enter or choose a model ID')}${modelOptions(this.app)}
+      <details><summary>Judge instructions &amp; context</summary>
+      ${area('judgeSystem', 'Additional judge system prompt', j.systemPrompt)}
+      ${select('judgeContext', 'Share with judge', j.context || 'turn', {
+        turn: node.type === 'code' ? 'Code output only' : 'Prompt and answer',
+        ...(node.type === 'code' ? {} : { answer: 'Answer only' }),
+        conversation: 'Include visible history',
+      })}
+      ${hint('Candidate system messages are excluded. Use {{judgeScore}} or {{judgeReason}} in later prompts to share feedback.')}
+      </details></details>`;
+  }
+  bindJudge(node) {
+    const model = $('judgeModel'),
+      mode = $('judgeMode');
+    const update = () => {
+      model.parentElement.hidden = mode.value !== 'fixed';
+      model.required = mode.value === 'fixed';
+      const points = read($('judgePoints'));
+      const approval = node.edges.some((e) => usesApproval(e.condition));
+      $('judgeState').textContent =
+        points > 0 ? (approval ? '· Approval + points' : '· Points') : approval ? '· Approval' : '· Off';
+      $('judgePointsHint').textContent =
+        points > 0
+          ? `80/100 earns ${Math.round(points * 80) / 100} of ${points} points, plus fixed scores. Only the final attempt earns points.`
+          : approval
+            ? 'Approval only. Set a maximum above 0 to add points.'
+            : 'Set points above 0 or choose LLM approval on a branch to enable judging.';
+    };
+    update();
+    const save = (event) => {
+      update();
+      const points = $('judgePoints').validity.valid ? read($('judgePoints')) : (node.judge?.points ?? 0);
+      node.judge = {
+        rubric: $('judgeRubric').value,
+        points,
+        systemPrompt: $('judgeSystem').value,
+        context: $('judgeContext').value,
+        ...(mode.value === 'inherit' ? {} : { model: mode.value === 'fixed' ? model.value.trim() : '' }),
+        ...(mode.value === 'fixed' ? { fixed: true } : {}),
+      };
+      this.app.changed(event.target);
+    };
+    for (const id of ['judgeRubric', 'judgePoints', 'judgeSystem', 'judgeContext', 'judgeModel', 'judgeMode'])
+      $(id).oninput = save;
+    $('judgePoints').onblur = () => {
+      if (!$('judgePoints').validity.valid) $('judgePoints').value = node.judge?.points ?? 0;
+      update();
+    };
   }
   showNode(id) {
     const n = this.flow.nodes[id],
@@ -260,6 +354,7 @@ export class InspectorView {
           ? ''
           : `<h3>Branches <button id="btnAddBranch">+ Add branch</button></h3>
         ${hint('The first matching branch wins.')}${branchList}
+        ${this.judgePanel(n)}
         <details><summary>Retries and context</summary>
         ${
           code
@@ -316,6 +411,7 @@ export class InspectorView {
     $('btnDeleteNode').onclick = () => this.app.remove();
     $('copyNode').onclick = () => this.app.duplicate();
     if (end) return;
+    this.bindJudge(n);
     if (code)
       $('btnTestCode').onclick = async (e) => {
         if (!this.app.trusted()) return;
@@ -416,6 +512,10 @@ export class InspectorView {
         select('groupMode', 'Match', c.all ? 'all' : 'any', { all: 'All rules', any: 'Any rule' }) +
         area('groupRules', 'Rules (JSON array)', JSON.stringify(group, null, 2), 9) +
         '<button id="applyGroup">Apply rules</button><small id="groupStatus" role="status"></small>';
+    else if (c.type === 'judge')
+      fields =
+        num('judgeThreshold', 'Approve at or above (0–100)', c.threshold, 'min="0" max="100" required') +
+        this.judgePanel(source, true);
     else if (c.type === 'numeric')
       fields =
         select('cNumOp', 'Comparison', c.op, choices(NUMERIC_OPS)) +
@@ -441,6 +541,7 @@ export class InspectorView {
     else if (c.type !== 'always') fields = text('cValue', 'Match text', c.value);
     if (meta?.fields.includes('caseSensitive')) fields += check('cCase', 'Case sensitive', c.caseSensitive);
     $('condition').innerHTML = hint(meta?.hint || '') + fields;
+    if ($('judgeRubric')) this.bindJudge(source);
     if (group) {
       const status = $('groupStatus');
       $('groupRules').oninput = $('groupMode').onchange = () =>
@@ -457,7 +558,9 @@ export class InspectorView {
           delete c.any;
           c[mode] = rules;
           this.app.changed();
-          status.textContent = 'Rules applied.';
+          status.textContent = rules.some(usesApproval)
+            ? 'Rules applied. Set the shared judge rubric on the source node.'
+            : 'Rules applied.';
         } catch (e) {
           status.textContent = e.message;
         }
@@ -488,6 +591,7 @@ export class InspectorView {
       c,
       {
         condNegate: 'negate',
+        judgeThreshold: 'threshold',
         cValue: 'value',
         cNumOp: 'op',
         cMin: 'min',

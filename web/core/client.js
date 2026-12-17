@@ -74,6 +74,13 @@ export class LLMClient {
     return c;
   }
 
+  async judge(messages, params, signal) {
+    const reviewer = this.withModel(params.model);
+    reviewer.params = {};
+    reviewer.retries = 0;
+    return reviewer.chat(messages, params, signal);
+  }
+
   async checkWorker(signal) {
     if (!this.workerUrl) throw new LLMError('Choose Cloudflare Worker first.');
     const data = await this.#lookup('/check', signal);

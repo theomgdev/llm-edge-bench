@@ -1,4 +1,5 @@
 import { LLMClient } from '../core/client.js';
+import { judgeNotice } from '../core/judge.js';
 import { runBatch, summarize } from '../core/engine.js';
 import { $, dialog, section, esc, download } from './ui.js';
 import {
@@ -12,8 +13,58 @@ import {
 
 const jobId = (label, index) => JSON.stringify([label, index]);
 
+// Render one attempt at a time, even when the batch contains thousands of reviews.
+function showReviews(container, runs) {
+  const reviews = [];
+  for (const run of runs) {
+    if (run.summaryOnly) continue;
+    for (const step of run.steps || []) {
+      if (step.judge) reviews.push({ run, step });
+    }
+  }
+  if (!reviews.length) return;
+  const panel = document.createElement('details');
+  panel.innerHTML = `<summary>Judge reviews (${reviews.length})</summary>
+    <div class="row"><select aria-label="Filter reviews by candidate" id="reviewModel"></select>
+    <button id="prevReview" aria-label="Previous review">←</button>
+    <button id="nextReview" aria-label="Next review">→</button></div>
+    <div id="reviewDetail" class="verdict" aria-live="polite"></div>`;
+  container.append(panel);
+  const filter = $('reviewModel');
+  filter.add(new Option('All candidates', ''));
+  for (const model of new Set(reviews.map((r) => r.run.model))) filter.add(new Option(model, model));
+  let shown = reviews,
+    index = 0;
+  function render() {
+    const { run, step } = shown[index],
+      j = step.judge;
+    $('prevReview').disabled = index === 0;
+    $('nextReview').disabled = index === shown.length - 1;
+    $('reviewDetail').innerHTML =
+      `<small>${index + 1} / ${shown.length} · ${esc(run.model)} · Run ${run.repeatIndex + 1} · ${esc(step.nodeTitle)} · Attempt ${esc(step.attempt)}</small>
+      <p><strong>${esc(j.model)} · ${j.score == null ? 'Unavailable' : esc(j.score) + '/100'} · +${esc(j.points)} pts</strong></p>
+      <p>${esc(step.judgeError || j.reason)}</p>
+      <details><summary>Answer and rubric</summary><pre>${esc(step.answer)}</pre><p>${esc(j.rubric)}</p></details>`;
+  }
+  filter.onchange = () => {
+    shown = filter.value ? reviews.filter((r) => r.run.model === filter.value) : reviews;
+    index = 0;
+    render();
+  };
+  $('prevReview').onclick = () => {
+    index--;
+    render();
+  };
+  $('nextReview').onclick = () => {
+    index++;
+    render();
+  };
+  render();
+}
+
 export async function editBatch(runner) {
   const { app, config } = runner;
+  const notice = judgeNotice(app.flow);
   const flowKey = JSON.stringify(app.flow);
   const hash = await fingerprint(flowKey, config.baseUrl).catch(() => '');
   if ($('modalCard').open || app.busy) return;
@@ -32,6 +83,7 @@ export async function editBatch(runner) {
       'Batch benchmark',
       `
     <p>${esc(app.flow.name)} · ${esc(config.baseUrl)}</p>
+    ${notice ? `<div class="judge-notice">${esc(notice)}<br>The optional model test checks candidates only.</div>` : ''}
     <form id="batchForm"><fieldset id="batchFields">
       <label for="batchModels">Model IDs, one per line</label>
       <textarea id="batchModels" rows="4" required></textarea>
@@ -236,13 +288,16 @@ export async function editBatch(runner) {
   function report(batch) {
     const { runs, total, reason, skipped, issues } = batch;
     const summary = summarize(runs.filter(completed));
-    const evaluated = summarize(runs.filter((r) => completed(r) && r.status !== 'error'));
+    const evaluated = summarize(runs.filter((r) => r.status === 'done'));
     const scores = new Map(evaluated.byModel.map((m) => [m.model, m]));
     const errors = runs.filter((r) => r.status === 'error').length;
     status.textContent =
       `${reason} · ${summary.total} / ${total} runs · ${errors} errors` +
       (skipped ? ` · ${skipped} skipped` : '') +
       (batch.pending ? ` · ${batch.pending} pending` : '');
+    if (notice)
+      status.textContent +=
+        ' · ' + runs.reduce((sum, r) => sum + (Number(r.usage?.judgeRequests) || 0), 0) + ' judge calls';
     failure.textContent = batch.failure || '';
     if (batch.recovered)
       info.textContent = 'Earlier runs contain metrics only. Resume sends requests only for unfinished jobs.';
@@ -254,19 +309,28 @@ export async function editBatch(runner) {
         })
         .join(
           '',
-        )}</tbody></table>${errors ? '<small>Pass rate and score exclude errors. A dash means no evaluated runs.</small>' : ''}`;
+        )}</tbody></table>${evaluated.total < summary.total ? '<small>Pass rate and score exclude errors and stopped runs. A dash means no evaluated runs.</small>' : ''}`;
     for (const [label, message] of Object.entries(issues)) {
       const row = document.createElement('p');
       row.className = 'error';
       row.textContent = `${label} · ${message}`;
       results.append(row);
     }
+    if (notice) showReviews(results, runs);
     exportBtn.hidden = $('batchHint').hidden = false;
     exportBtn.onclick = () =>
       download(
         {
           summary,
           evaluated,
+          ...(notice
+            ? {
+                judgeSettings: app.flow.settings.judge || {},
+                judgeNodes: Object.values(app.flow.nodes)
+                  .filter((n) => n.judge)
+                  .map((n) => ({ id: n.id, judge: n.judge })),
+              }
+            : {}),
           restoredMetricsOnly: !!batch.recovered,
           runs,
           issues,
@@ -299,6 +363,7 @@ export async function editBatch(runner) {
       !confirm('Resume unfinished runs from their first step? Interrupted calls may have been billed.')
     )
       return;
+    if (notice && !confirm(notice + '\nRun this batch with the judge?')) return;
     const count = Number(repeats.value),
       total = count * ids.length;
     const parallel = Number(concurrency.value);
@@ -356,7 +421,7 @@ export async function editBatch(runner) {
         skipJob: (id, index) => done.has(jobId(id, index)) || batch.blocked.has(id),
         onRunComplete: (run) => {
           batch.runs.push(run);
-          if (run.errorCode === 'connection') batch.failure = run.error;
+          if (['connection', 'judge'].includes(run.errorCode)) batch.failure = run.error;
           else if (run.status === 'error') {
             batch.issues[run.model] = run.error;
             if (run.errorCode === 'model') batch.blocked.add(run.model);

@@ -14,6 +14,7 @@
 
 import { matchGroup, normalize, describeCondition } from './matchers.js';
 
+import { usesApproval, judgeMessages, judgeModel, parseVerdict } from './judge.js';
 import { compile, executeCode } from './code.js';
 import { checkLimits, checkCondition, checkNode } from './validation.js';
 
@@ -93,6 +94,7 @@ export function createNode(partial = {}) {
     onExhausted: partial.onExhausted || 'stop',
     onExhaustedTarget: partial.onExhaustedTarget || null,
     score: partial.score ?? 0,
+    ...(partial.judge != null ? { judge: partial.judge } : {}),
     tags: partial.tags || [],
     outcome: partial.outcome || null, // 'pass' | 'fail' | null (for end nodes)
     edges: (partial.edges || []).map(createEdge),
@@ -362,7 +364,7 @@ export async function runFlow(flow, client, opts = {}) {
       }
 
       const isCode = node.type === 'code';
-      let rawAnswer, userContent, codeError;
+      let rawAnswer, userContent, codeError, prior = history;
       let resp = {};
       const stepStart = Date.now();
       if (isCode) {
@@ -418,6 +420,7 @@ export async function runFlow(flow, client, opts = {}) {
         let carried = memory === 'isolated' ? [] : applyRetryMemory(history, node.id, retryMemory, s.retryMemoryNote);
         if (memory === 'window' && historyTurns > 0) carried = carried.slice(-historyTurns * 2);
 
+        if (node.judge?.context === 'conversation') prior = carried.slice();
         const messages = [];
         if (sysText.trim()) messages.push({ role: 'system', content: sysText });
         messages.push(...carried.map(({ role, content }) => ({ role, content })));
@@ -457,10 +460,7 @@ export async function runFlow(flow, client, opts = {}) {
           break;
         }
 
-        run.usage.requests++;
-        run.usage.promptTokens += resp.usage?.promptTokens || 0;
-        run.usage.completionTokens += resp.usage?.completionTokens || 0;
-        run.usage.totalTokens += resp.usage?.totalTokens || 0;
+        addUsage(run.usage, resp.usage);
 
         rawAnswer = resp.text || '';
 
@@ -477,15 +477,47 @@ export async function runFlow(flow, client, opts = {}) {
       const original = normalize(rawAnswer, { ...normOpts, lower: false });
       const normAnswer = normOpts.lower ? original.toLowerCase() : original;
 
+      // One independent verdict per attempt. Never put the reviewer in candidate history.
+      const answerLatency = resp.latencyMs ?? Date.now() - stepStart;
+      let verdict, judgeError;
+      const review = async () => {
+        if (verdict || stopped() || signal.aborted) return;
+        const model = judgeModel(flow, node) || client.model;
+        const start = Date.now();
+        verdict = { model, rubric: node.judge.rubric, context: node.judge.context || 'turn', points: 0 };
+        emit({type: 'step:judge', runId: run.id, nodeId: node.id, model, attempt});
+        const messages = judgeMessages(s.judge, node, userContent, rawAnswer, prior);
+        const params = {model};
+        if (s.judge?.temperature != null) params.temperature = s.judge.temperature;
+        run.usage.judgeRequests = (run.usage.judgeRequests || 0) + 1;
+        run.usage.requests++;
+        const result = await withAbort((client.judge || client.chat).call(client, messages, params, signal), signal);
+        verdict.usage = result.usage;
+        verdict.latencyMs = result.latencyMs ?? Date.now() - start;
+        verdict.responseModel = result.model;
+        run.usage.judgeTokens = (run.usage.judgeTokens || 0) + (result.usage?.totalTokens || 0);
+        addUsage(run.usage, result.usage, false);
+        Object.assign(verdict, parseVerdict(result));
+      };
+
       // test outgoing edges in order
       let taken = null;
       const tried = [];
-      for (const edge of node.edges || []) {
-        const cond = prepCondition(edge.condition, opts.allowExpr, vars);
-        const res = matchGroup(normAnswer, cond, original);
-        tried.push({ edgeId: edge.id, label: edge.label || describeCondition(edge.condition), ok: res.ok, detail: res.detail });
-        if (res.ok) { taken = { edge, res }; break; }
+      try {
+        for (const edge of node.edges || []) {
+          const cond = prepCondition(edge.condition, opts.allowExpr, vars);
+          if (usesApproval(cond)) await review();
+          const res = matchGroup(normAnswer, cond, original, verdict);
+          tried.push({ edgeId: edge.id, label: edge.label || describeCondition(edge.condition), ok: res.ok, detail: res.detail });
+          if (res.ok) { taken = { edge, res }; break; }
+        }
+        if (node.judge?.points > 0) await review();
+      } catch (err) {
+        if (!verdict || verdict.score != null) throw err;
+        judgeError = err;
       }
+      const interrupted = stopped() || signal.aborted || Date.now() - startedAt >= maxMs;
+      if (interrupted && !verdict) continue;
 
       const step = {
         index: run.steps.length,
@@ -498,7 +530,8 @@ export async function runFlow(flow, client, opts = {}) {
         answer: rawAnswer,
         normalized: normAnswer,
         reasoning: resp.reasoning || '',
-        latencyMs: resp.latencyMs ?? Date.now() - stepStart,
+        latencyMs: answerLatency,
+        ...(verdict ? { judge: verdict } : {}),
         usage: resp.usage,
         finishReason: resp.finishReason,
         evaluations: tried,
@@ -510,6 +543,35 @@ export async function runFlow(flow, client, opts = {}) {
         nextNodeId: null,
         action: null,
       };
+
+      if (interrupted) {
+        step.action = 'judge:stopped';
+        step.judgeError = 'Evaluation interrupted. No points awarded.';
+        run.steps.push(step);
+        emit({ type: 'step:done', runId: run.id, step });
+        run.status = 'stopped';
+        run.stopReason = stopped() ? 'stopped by user' : `time budget reached (${maxMs} ms)`;
+        break;
+      }
+      if (judgeError) {
+        run.status = 'error';
+        run.errorCode = 'judge';
+        if (Number.isInteger(judgeError.status)) run.httpStatus = judgeError.status;
+        run.stopReason = run.error = step.judgeError = `Judge ${verdict?.model || ''} · ${judgeError.message}`;
+        step.action = 'judge:error';
+        run.steps.push(step);
+        emit({ type: 'step:error', runId: run.id, nodeId: node.id, error: run.error, step: step.index, failedStep: step });
+        break;
+      }
+      if (verdict) {
+        vars.judgeScore = String(verdict.score);
+        vars.judgeReason = verdict.reason;
+        // Retries do not accumulate partial credit for the same question.
+        if (taken || attempt >= budget || node.fallback !== 'retry') {
+          step.score = verdict.points = Math.round((node.judge.points || 0) * verdict.score) / 100;
+          run.score += step.score;
+        }
+      }
 
       // Always update lastAnswer so downstream prompts can reference {{lastAnswer}} or {{$lastAnswer}}
       const ansTrim = rawAnswer.trim();
@@ -523,8 +585,9 @@ export async function runFlow(flow, client, opts = {}) {
       if (taken) {
         const { edge, res } = taken;
         if (res.captures) Object.assign(vars, res.captures);
-        step.score = (Number(node.score) || 0) + (Number(edge.score) || 0);
-        run.score += step.score;
+        const fixed = (Number(node.score) || 0) + (Number(edge.score) || 0);
+        step.score += fixed;
+        run.score += fixed;
         step.nextNodeId = edge.to;
         step.action = 'edge';
         if (edge.resetAttempts !== false) attempts[currentId] = 0;
@@ -592,6 +655,11 @@ export async function runFlow(flow, client, opts = {}) {
   run.vars = vars;
   emit({ type: 'run:end', runId: run.id, status: run.status, score: run.score, outcome: run.outcome, stopReason: run.stopReason, durationMs: run.durationMs });
   return run;
+}
+
+function addUsage(total, usage, count = true) {
+  if (count) total.requests++;
+  for (const key of ['promptTokens', 'completionTokens', 'totalTokens']) total[key] += usage?.[key] || 0;
 }
 
 async function withAbort(promise, signal) {
@@ -674,7 +742,7 @@ export function summarize(runs) {
     const key = r.model || '(no model)';
     const m = byModel[key] ||= {
       model: key, runs: 0, score: 0, scores: [], outcomes: Object.create(null), steps: 0,
-      requests: 0, tokens: 0, durationMs: 0, errors: 0, nodeVisits: Object.create(null), firstTryWins: 0, retries: 0,
+      requests: 0, tokens: 0, judgeRequests: 0, judgeTokens: 0, durationMs: 0, errors: 0, nodeVisits: Object.create(null), firstTryWins: 0, retries: 0,
     };
     m.runs++;
     m.score += r.score || 0;
@@ -683,6 +751,8 @@ export function summarize(runs) {
     m.steps += r.steps?.length || 0;
     m.requests += r.usage?.requests || 0;
     m.tokens += r.usage?.totalTokens || 0;
+    m.judgeRequests += r.usage?.judgeRequests || 0;
+    m.judgeTokens += r.usage?.judgeTokens || 0;
     m.durationMs += r.durationMs || 0;
     if (r.status === 'error') m.errors++;
     for (const [id, c] of Object.entries(r.visits || {})) m.nodeVisits[id] = (m.nodeVisits[id] || 0) + c;

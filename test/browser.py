@@ -77,11 +77,14 @@ class Model(BaseHTTPRequestHandler):
         if model == "slow":
             time.sleep(4)
         prompt = data["messages"][-1]["content"]
+        content = "32" if "16 + 16" in prompt else "4"
+        if "independent evaluator" in data["messages"][0]["content"]:
+            self.server.reviews.append(data)
+            if model != "bad-judge":
+                content = json.dumps({"score": 85, "reason": "Evidence <b>cited</b>."})
         self.reply(
             {
-                "choices": [
-                    {"message": {"content": "32" if "16 + 16" in prompt else "4"}}
-                ],
+                "choices": [{"message": {"content": content}}],
                 "usage": {"prompt_tokens": 5, "completion_tokens": 2},
             }
         )
@@ -242,6 +245,7 @@ def test(browser, url, base, static, screenshots):
     page.fill("#batchRepeats", "2")
     click("#btnStartBatch")
     expect(loc("#batchResults tbody tr")).to_have_count(2)
+    assert not loc("#batchFailure").text_content(), loc("#batchFailure").text_content()
     expect(loc("#batchStatus")).to_contain_text("4 / 4 runs · 2 errors")
     shot("batch")
     with page.expect_download() as download:
@@ -336,9 +340,9 @@ def test(browser, url, base, static, screenshots):
         page.get_by_text("Export", exact=True).click()
     assert dl.value.suggested_filename == "Ölçüm.json"
     click("#btnTemplates")
-    expect(loc(".library-row")).to_have_count(10)
+    expect(loc(".template-card")).to_have_count(16)
     shot("flows_library")
-    loc(".library-row button").nth(2).click()
+    loc(".template-card .primary").nth(2).click()
     expect(loc("#flowNameInput")).to_have_value("Arithmetic Ladder")
     click("#btnMyFlows")
     expect(loc(".library-row")).to_have_count(2)
@@ -380,7 +384,7 @@ def test(browser, url, base, static, screenshots):
     key("Escape")
     click("#btnMyFlows")
     click("#btnTemplates")
-    loc(".library-row button").nth(9).click()
+    loc(".template-card .primary").nth(9).click()
     click("#btnRun")
     expect(loc("#btnRun")).to_be_visible()
     expect(loc("#metRequests")).to_have_text("1")
@@ -409,7 +413,7 @@ def test(browser, url, base, static, screenshots):
     assert ev("app.flow.nodes.json_prompt.edges[0].condition.all.length") == 1
     print("  checking all template layouts and history", flush=True)
     actions = ev((ROOT / "test" / "ui-stress.js").read_text(encoding="utf-8-sig"))
-    assert actions == 2000
+    assert actions == 3200
     print(f"  {actions} editor actions passed", flush=True)
     assert not errors, errors
     page.close()
@@ -767,6 +771,113 @@ def credential_test(browser, site, base, model, screenshots):
     )
 
 
+def judge_test(browser, site, base, model, screenshots):
+    context = browser.new_context(viewport={"width": 1300, "height": 860})
+    page = context.new_page()
+    page.set_default_timeout(8000)
+    errors, accepted = [], [False]
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    page.on(
+        "dialog", lambda dialog: dialog.accept() if accepted[0] else dialog.dismiss()
+    )
+    model.calls.clear()
+    model.reviews = []
+    page.goto(site)
+    click, fill, loc = page.click, page.fill, page.locator
+    click("#btnModel")
+    fill("#apiBaseUrl", base)
+    fill("#apiKey", "test-only")
+    fill("#modelInput", "demo")
+    click("#btnFetchModels")
+    expect(loc("#discovery")).to_contain_text("Model list received")
+    click("#saveConnection")
+    click("#btnMyFlows")
+    click("#btnTemplates")
+    loc("#categories").get_by_text("Alignment").click()
+    expect(loc(".template-card")).to_have_count(5)
+    page.select_option("#methodFilter", "judge")
+    expect(loc(".template-card")).to_have_count(4)
+    fill("#flowSearchInput", "nothing here")
+    click("#flowListContainer button")
+    expect(loc(".template-card")).to_have_count(16)
+    page.select_option("#methodFilter", "judge")
+    if screenshots:
+        page.screenshot(path=screenshots / "judges.png")
+    page.set_viewport_size({"width": 360, "height": 780})
+    loc(".preview-template").first.click()
+    expect(loc("#templatePreview")).to_contain_text("Rubric")
+    assert page.eval_on_selector(
+        ".modal-body", "el => el.scrollWidth <= el.clientWidth"
+    )
+    click("#backToTemplates")
+    if screenshots:
+        page.screenshot(path=screenshots / "gallery-mobile.png")
+    expect(loc(".template-card")).to_have_count(6)
+    loc(".template-card .primary").first.click()
+    page.set_viewport_size({"width": 1300, "height": 860})
+    click("[data-node-id=task]")
+    loc(".btn-edit-edge").first.click()
+    expect(loc("#condType")).to_have_value("judge")
+    fill("#judgeThreshold", "86")
+    fill("#judgePoints", "10")
+    page.select_option("#judgeMode", "fixed")
+    expect(loc("#judgeChoices option")).to_have_count(3)
+    fill("#judgeModel", "reviewer")
+    click(".judge-panel details summary")
+    fill("#judgeSystem", "Check sources.")
+    page.select_option("#judgeContext", "answer")
+    if screenshots:
+        page.screenshot(path=screenshots / "judge-editor.png")
+    click("#btnRun")
+    assert not model.calls
+    accepted[0] = True
+    click("#btnRun")
+    expect(loc("#runStatusText")).to_have_text("fail")
+    expect(loc("#metScore")).to_have_text("8.5")
+    expect(loc("#metRequests")).to_have_text("2")
+    expect(loc("#metTokens")).to_have_text("14")
+    expect(loc(".verdict")).to_contain_text("Evidence <b>cited</b>.")
+    assert model.calls == ["Bearer test-only"] * 2
+    review = model.reviews[0]
+    assert review["model"] == "reviewer"
+    assert "Check sources." in review["messages"][0]["content"]
+    assert json.loads(review["messages"][1]["content"]) == {"answer": "4"}
+    if screenshots:
+        page.screenshot(path=screenshots / "judge-result.png")
+    click("#btnBatchModal")
+    fill("#batchModels", "demo\nother")
+    fill("#batchRepeats", "1")
+    click("#btnStartBatch")
+    expect(loc("#batchStatus")).to_contain_text("2 judge calls")
+    assert [r["model"] for r in model.reviews] == ["reviewer"] * 3
+    click("#batchResults > details > summary")
+    click("#nextReview")
+    expect(loc("#reviewDetail")).to_contain_text("2 / 2")
+    page.select_option("#reviewModel", "other")
+    expect(loc("#reviewDetail")).to_contain_text("1 / 1 · other")
+    expect(loc("#reviewDetail")).to_contain_text("85/100")
+    with page.expect_download() as download:
+        click("#batchDownload")
+    report = json.loads(download.value.path().read_text(encoding="utf-8"))
+    assert report["runs"][0]["steps"][0]["judge"]["score"] == 85
+    assert "test-only" not in str(report)
+    click("#modalClose")
+    fill("#judgeModel", "bad-judge")
+    click("#btnBatchModal")
+    fill("#batchConcurrency", "1")
+    fill("#batchRepeats", "3")
+    click("#btnStartBatch")
+    expect(loc("#batchFailure")).to_contain_text("Expected JSON")
+    expect(loc("#batchStatus")).to_contain_text("2 pending")
+    assert len(model.reviews) == 4
+    assert not errors, errors
+    context.close()
+    print(
+        "  gallery, judge settings, scoring, batch and invalid verdicts passed",
+        flush=True,
+    )
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument(
@@ -818,6 +929,13 @@ def main():
             for name in args.browsers:
                 print(name, flush=True)
                 browser = getattr(playwright, name).launch()
+                judge_test(
+                    browser,
+                    site,
+                    base,
+                    model,
+                    args.screenshots if name == "chromium" else None,
+                )
                 credential_test(
                     browser,
                     site,

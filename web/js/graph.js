@@ -10,6 +10,7 @@
  *   - SVG cubic bezier curves with directional arrows & condition badges
  */
 
+import { usesJudge } from '../core/judge.js';
 import { describeCondition } from '../core/matchers.js';
 import { nodeLabel } from '../core/engine.js';
 
@@ -88,7 +89,7 @@ export class GraphView {
       card.className = 'outline-card';
       card.dataset.nodeId = node.id;
       const heading = document.createElement('button');
-      heading.innerHTML = `${glyph(node)}<strong>${esc(nodeLabel(node))}</strong>
+      heading.innerHTML = `${glyph(node)}<strong>${esc(nodeLabel(node))}${usesJudge(node) ? ' · Judge' : ''}</strong>
         ${this.flow.startId === node.id ? '<small>Start</small>' : ''}
         ${icon('right')}<p>${esc(node.type === 'end' ? (node.outcome || 'End') + ' · ' + node.score + ' pts' : node.type === 'code' ? node.code : node.prompt)}</p>`;
       heading.onclick = () => this.selectNode(node.id);
@@ -198,6 +199,7 @@ export class GraphView {
         <div class="node-header">
           ${glyph(node)}
           <span>${end ? esc(node.outcome || 'Outcome') : node.type}</span>
+          ${usesJudge(node) ? '<small class="judge-tag">Judge</small>' : ''}
           ${end ? '' : `<span class="attempts" title="Maximum attempts">${icon('retry')}${esc(attempts)}×</span>`}
         </div>
         <div class="node-title">${esc(title)}</div>
