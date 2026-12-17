@@ -87,7 +87,7 @@ Open [LLM Edge Bench](https://theomgdev.github.io/llm-edge-bench/) and click the
 - For cloud providers, keep the API key in a terminal environment variable named `EDGE_BRIDGE_API_KEY`. Run e.g. `npm run bridge -- https://api.openai.com/v1 --use-env-key`. Leave the browser key field empty. The bridge reads that variable only with the explicit flag.
 - If local network access is blocked, run `npm start` and use [the local workbench](http://127.0.0.1:8787/). Export and import your flow when moving between sites. Browser storage is separate for each origin.
 
-The standalone bridge listens only on `127.0.0.1` with a fresh port and pairing secret. It accepts one site origin and one API base per session. Only model discovery and chat are forwarded. Remote APIs require HTTPS. Redirects are rejected. Keep the pairing code private and use only trusted flows. A paired page can make billable calls. For another deployment, run `node web/bridge.mjs <base-url> <site-origin>`.
+The standalone bridge listens only on `127.0.0.1` with a fresh port and pairing secret. It accepts one site origin and one API base per session. Only model discovery and chat are forwarded. Remote APIs require HTTPS. Redirects are rejected. Keep the pairing code private and use only trusted flows. For another deployment, run `node web/bridge.mjs <base-url> <site-origin>`.
 
 ### Remember credentials
 
@@ -107,7 +107,7 @@ Browser storage is shared by pages on the same origin. Scripts on that origin ca
 ### Test a connection
 
 - **Check access** requests the models endpoint and reports whether the browser can read its HTTP response. **Find models** also parses the catalog.
-- **Test model** sends one short, non-streaming Chat Completions request after confirmation. It requests a 64-token output limit and disables retries. The provider may charge for the request. An empty response, unsupported token parameter or exhausted reasoning budget can make the test inconclusive. A successful reply only verifies that moment.
+- **Test model** sends one short, non-streaming Chat Completions request. It requests a 64-token output limit and disables retries. An empty response, unsupported token parameter or exhausted reasoning budget can make the test inconclusive. A successful reply only verifies that moment.
 - **Batch → Test models** tests each distinct ID once. **Use passing models** replaces the list with the successful IDs. Starting a benchmark requires a separate action. Testing models is optional.
 
 ### When a run fails
@@ -118,9 +118,9 @@ The client never automatically replays an unreadable or timed-out chat response.
 
 ### Long batches and recovery
 
-Run up to 1,000 repeats per model with up to 10 concurrent runs. The first round completes before repeats start. A removed model, model permission error, rate limit or quota issue skips remaining queued repeats for that model. Other models continue. A shared connection or authentication failure stops scheduling. Already active requests may finish and incur charges.
+Run up to 1,000 repeats per model with up to 10 concurrent runs. The first round completes before repeats start. A removed model, model permission error, rate limit or quota issue skips remaining queued repeats for that model. Other models continue. A shared connection or authentication failure stops scheduling. Active requests may finish.
 
-**Pause after active runs** lets active jobs finish. **Stop batch** interrupts them. **Resume pending** starts only unfinished jobs. An interrupted job restarts from its first step and can repeat paid calls. Completed errors are retained. Pass rate and average score exclude errors. The JSON export includes both the complete summary and the evaluated subset.
+**Pause after active runs** lets active jobs finish. **Stop batch** interrupts them. **Resume pending** starts only unfinished jobs. An interrupted job restarts from its first step. Completed errors are retained. Pass rate and average score exclude errors. The JSON export includes both the complete summary and the evaluated subset.
 
 Enable **Keep scores and pending jobs on reload** for an optional tab checkpoint. Reopen the same flow and API in this tab and select **Batch** to recover it. Resume is always manual. One checkpoint per tab keeps model IDs, completion state and metrics. Export before reloading if you need prompts, responses and full traces. Browser storage quotas, a tab closing or an abrupt crash can prevent recovery.
 
@@ -142,11 +142,11 @@ Try **Library → Templates → Alignment → Honest uncertainty**. Choose **Pre
 1. On a branch select **Match condition → LLM approval** and enter a threshold from 0 to 100. A grade equal to the threshold passes. Put higher thresholds first for multiple bands and use **Always** last for the remaining answers.
 2. Write one **Grading rubric** for the source node. All its branches use the same judgment. At zero maximum points the judge only controls routing. For scoring alone, open **LLM judge** on a prompt or code node, set a positive maximum and keep your ordinary branch rules.
 3. Choose the evaluator under **Flow settings → LLM judge defaults**. The default uses each candidate in a separate chat. A fixed model ID gives every candidate the same reviewer. Override the model per node and add instructions or adjust the context as needed. **Find models** in the connection dialog supplies suggestions for that endpoint. Manual IDs work too.
-4. Confirm the extra requests. Read the grade, reason and points in the console or use **Batch → Judge reviews** to step through individual attempts. Export full results before reloading. Recovery keeps metrics only.
+4. Read the grade, reason and points in the console or use **Batch → Judge reviews** to step through individual attempts. Export full results before reloading. Recovery keeps metrics only.
 
 **Scoring.** A grade of 85 with a 10-point maximum adds 8.5 points, even if a branch requires 90. Fixed points still apply as configured. When a node retries on no match, only the attempt that leaves the retry loop earns judge points. An explicit graph cycle can earn points again. Scores and pass rates in the batch table use finished evaluations.
 
-**Context and cost.** Each reviewed attempt sends up to one extra billable chat request to the same API. Changing the judge ID does not change the route or key. A scoring node always requests a review. For approval alone, the call happens when a branch containing the rule is reached. The judge gets the visible answer and by default the current prompt. Code nodes send their output. Previous user and assistant turns are opt-in and follow the available memory. Candidate system messages are excluded. Judge instructions and rubrics are saved with the flow. Keep secrets out of them. Use `{{judgeScore}}` and `{{judgeReason}}` to pass the last judgment into a later prompt deliberately.
+**Judge context.** Each reviewed attempt sends one chat request to the same API. Changing the judge ID does not change the route or key. A scoring node always requests a review. For approval alone, the call happens when a branch containing the rule is reached. The judge gets the visible answer and by default the current prompt. Code nodes send their output. Previous user and assistant turns are opt-in and follow the available memory. Candidate system messages are excluded. Judge instructions and rubrics are saved with the flow. Keep secrets out of them. Use `{{judgeScore}}` and `{{judgeReason}}` to pass the last judgment into a later prompt deliberately.
 
 **Reliability.** Judges can be biased or influenced by the answer. Compare against known examples and inspect explanations. The judge must return a JSON object with an integer `score` from 0 to 100 and a nonempty `reason` string. An invalid response or judge request failure preserves the candidate answer, records an evaluation error and stops new batch jobs. Active jobs may finish. The client never automatically retries a judge request.
 

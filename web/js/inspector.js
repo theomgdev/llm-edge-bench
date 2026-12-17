@@ -260,7 +260,7 @@ export class InspectorView {
     const mode = j.fixed || j.model ? 'fixed' : j.model == null ? 'inherit' : 'self';
     return `<details class="judge-panel" ${open || usesJudge(node) ? 'open' : ''}>
       <summary>${icon('model')} LLM judge <span id="judgeState"></span></summary>
-      <small>One extra paid call per judged attempt. All branches from this node share the verdict.</small>
+      <small>All branches from this node share one verdict.</small>
       ${area('judgeRubric', 'Grading rubric', j.rubric, 4)}
       ${hint('Describe a complete answer and what earns partial credit.')}
       ${num('judgePoints', 'Maximum judge points', j.points ?? 0, 'min="0" step="any" required')}

@@ -1,5 +1,4 @@
 import { LLMClient } from '../core/client.js';
-import { judgeNotice } from '../core/judge.js';
 import { runFlow, validateFlow } from '../core/engine.js';
 import { $, dialog, section, esc } from './ui.js';
 import { baseProblem, routeFor } from './endpoints.js';
@@ -142,8 +141,6 @@ export class Runner {
       return this.model();
     if (batch) return this.batch();
     if (!app.trusted()) return;
-    const notice = judgeNotice(app.flow);
-    if (notice && !confirm(notice + '\nRun with this judge?')) return;
     this.controller = new AbortController();
     const flow = structuredClone(app.flow);
     app.lock(true);

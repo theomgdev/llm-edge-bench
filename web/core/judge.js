@@ -15,14 +15,9 @@ export function judgeModel(flow, node) {
 export function judgeNotice(flow) {
   const nodes = Object.values(flow.nodes).filter(usesJudge);
   if (!nodes.length) return '';
-  const models = new Set(nodes.map((n) => judgeModel(flow, n) || 'Each candidate itself'));
+  const models = new Set(nodes.map((n) => judgeModel(flow, n) || 'Same as candidate'));
   const history = nodes.some((n) => n.judge?.context === 'conversation');
-  return (
-    'LLM judge · ' +
-    [...models].join(' · ') +
-    '\nUp to one extra paid request per judged attempt on this connection.' +
-    (history ? ' Includes conversation history.' : '')
-  );
+  return 'Judge · ' + [...models].join(' · ') + (history ? ' · With history' : '');
 }
 
 export function checkJudge(j, error, active = true) {

@@ -71,7 +71,7 @@ function connectionForm(config, localProxy, repair) {
           <div><label for="workerToken">Worker token</label>
           <input type="password" id="workerToken" placeholder="WORKER_TOKEN" autocomplete="off" spellcheck="false"></div>
         </div>
-        <p>Only use a Worker you trust. It receives prompts, responses and any API key you enter.</p>
+        <p>The Worker receives prompts, responses and any API key you enter.</p>
         <div class="row"><button id="checkWorker">Check Worker</button><small>No model call or provider key</small></div>
         <div id="workerResult" role="status"></div>
         <details id="workerSetup">
@@ -108,12 +108,12 @@ function connectionForm(config, localProxy, repair) {
     <div class="row"><input id="modelInput" list="modelsDataList" required value="${esc(config.model)}" placeholder="Enter an ID or find models">
     <datalist id="modelsDataList"></datalist><button id="btnFetchModels">Find models</button></div>
     <div id="discovery" role="status"></div>
-    <details id="testOptions">
-      <summary>Test connection or model</summary>
-      <p>Check access without generating text. A model test sends one short prompt and may incur charges.</p>
-      <div class="actions"><button id="checkAccess">Check access</button><button id="testModel">Test model</button><button id="stopTest" hidden>Stop</button></div>
-      <p id="probeResult" role="status"></p>
-    </details>
+    <div id="testOptions" class="actions">
+      <button id="checkAccess" title="Check the /models endpoint">Check access</button>
+      <button id="testModel" title="Send a short prompt to the selected model">Test model</button>
+      <button id="stopTest" hidden>Stop</button>
+    </div>
+    <p id="probeResult" role="status"></p>
     </div></div>
     </fieldset>
   </div>`;
@@ -195,9 +195,8 @@ export function editConnection(runner, repair) {
     $('storageHint').textContent =
       {
         memory: 'Cleared on reload.',
-        session: 'Unencrypted session storage. This tab keeps credentials across reloads.',
-        device:
-          'Stored in plain text. Scripts on this site can read saved keys. Use only on a private device.',
+        session: 'Unencrypted until this tab closes.',
+        device: 'Scripts on this site can read saved keys.',
         vault: config.vault
           ? 'Locked on reload. Leave passphrase fields empty to keep unchanged keys.'
           : 'Encrypted on this device. Unlock after reload.',
@@ -208,8 +207,7 @@ export function editConnection(runner, repair) {
           ? ' Pairing codes stay in memory.'
           : '');
     provider.value = preset?.[1] || '';
-    $('providerHint').textContent =
-      problem || preset?.[2] || 'Use an OpenAI-compatible Chat Completions endpoint.';
+    $('providerHint').textContent = problem || preset?.[2] || '';
     $('providerHint').classList.toggle('error', !!problem);
     const missing = [];
     if (config.needsKey && !config.apiKey && !key.value.trim() && target === config.baseUrl)
@@ -239,15 +237,14 @@ export function editConnection(runner, repair) {
         ? 'Cloudflare needs a public API'
         : `Browser → ${hop[via]}${endpoint?.host || 'API'}`;
     $('keyState').textContent = key.value.trim()
-      ? 'A Bearer token will be sent to the selected API.'
+      ? ''
       : via === 'server'
         ? 'A server key is used only for its configured API.'
         : via === 'worker'
           ? 'Leave blank if your Worker stores the provider key.'
           : via === 'bridge'
             ? 'No API key will be sent from this tab. Use EDGE_BRIDGE_API_KEY with --use-env-key for a terminal key.'
-            : 'No API key will be sent.' +
-              (cloud ? ' To keep keys out of this tab, use a bridge or Worker.' : '');
+            : 'No API key will be sent.';
     if (via === 'bridge')
       $('bridgeCommand').textContent =
         (target && bridgeCommand(target, location.origin)) || 'Check your base URL.';
@@ -263,12 +260,17 @@ export function editConnection(runner, repair) {
     { once: true },
   );
 
-  function invalidate() {
+  function clearProbe() {
     pending?.abort();
-    $('modelsDataList').replaceChildren();
+    pending = null;
     fetchBtn.disabled = check.disabled = access.disabled = probe.disabled = false;
     stop.hidden = true;
     probeResult.textContent = '';
+    probeResult.classList.remove('error');
+  }
+  function invalidate() {
+    clearProbe();
+    $('modelsDataList').replaceChildren();
     for (const field of [url, key, worker, code, token]) field.setCustomValidity('');
     for (const el of [status, report]) {
       el.textContent = '';
@@ -447,15 +449,10 @@ export function editConnection(runner, repair) {
     if (!valid(checkOnly)) return;
     if (kind === 'model') {
       input.value = input.value.trim();
-      if (
-        !input.reportValidity() ||
-        !confirm(
-          `Send one short chat request to ${input.value} with a 64-token output limit? Provider charges may apply.`,
-        )
-      )
-        return;
+      if (!input.reportValidity()) return;
     }
-    invalidate();
+    if (kind === 'access' || kind === 'model') clearProbe();
+    else invalidate();
     pending = new AbortController();
     const { signal } = pending;
     pending.kind = kind;
@@ -479,13 +476,13 @@ export function editConnection(runner, repair) {
       if (kind === 'access') {
         const result = await client.checkAccess(signal);
         if (!signal.aborted)
-          output.textContent = `Readable HTTP ${result.status} from /models in ${Math.round(performance.now() - start)} ms. Chat access is untested.`;
+          output.textContent = `HTTP ${result.status} · /models · ${Math.round(performance.now() - start)} ms`;
         return;
       }
       if (kind === 'model') {
         const result = await client.testModel(signal);
         if (!signal.aborted)
-          output.textContent = `Text received from ${result.model} in ${result.latencyMs} ms · ${result.usage.totalTokens || 'unreported'} tokens. Future quota may change.`;
+          output.textContent = `Text received from ${result.model} in ${result.latencyMs} ms · ${result.usage.totalTokens || 'unreported'} tokens`;
         return;
       }
       if (checkOnly) {
@@ -500,16 +497,18 @@ export function editConnection(runner, repair) {
       if (signal.aborted) return;
       runner.catalog = { baseUrl: client.baseUrl, models };
       $('modelsDataList').replaceChildren(...models.map((m) => new Option(m, m)));
-      status.textContent = models.length
-        ? 'Model list received. Chat access is still untested.'
-        : 'No models returned. Enter an ID manually.';
+      status.textContent = models.length ? '' : 'No models returned. Enter an ID manually.';
       if (models.length) {
         const select = document.createElement('select');
         select.setAttribute('aria-label', 'Discovered models');
-        select.add(new Option(`${models.length} models found`, ''));
+        select.add(new Option(`Browse ${models.length} ${models.length === 1 ? 'model' : 'models'}`, ''));
         models.forEach((m) => select.add(new Option(m, m)));
         select.onchange = () => {
-          if (select.value) input.value = select.value;
+          if (select.value) {
+            input.value = select.value;
+            select.selectedIndex = 0;
+            input.oninput();
+          }
         };
         status.append(select);
       }
@@ -532,14 +531,11 @@ export function editConnection(runner, repair) {
   access.onclick = () => lookup('access');
   probe.onclick = () => lookup('model');
   input.oninput = () => {
-    if (pending?.kind === 'model') invalidate();
+    if (!pending || pending.kind === 'model') clearProbe();
   };
   stop.onclick = () => {
-    const billed = pending?.kind === 'model';
-    invalidate();
-    probeResult.textContent = billed
-      ? 'Stopped waiting. The provider may have processed this request.'
-      : 'Check cancelled.';
+    clearProbe();
+    probeResult.textContent = 'Stopped.';
   };
   save.onclick = async () => {
     if (busy || config.locked) return;
@@ -548,21 +544,15 @@ export function editConnection(runner, repair) {
     const current = { ...settings(), model: input.value, storage: storage.value, route: mode.value };
     if (storage.value === 'vault' && password.value !== repeat.value)
       return issue('Passphrases do not match.');
-    if (
-      storage.value === 'device' &&
-      config.storage !== 'device' &&
-      (current.apiKey || current.workerToken) &&
-      !confirm('Save credentials unencrypted on this device? Other scripts on this site can read them.')
-    )
-      return;
-    if (
+    const hasKeys = !!(current.apiKey || current.workerToken);
+    const unencrypted = hasKeys && storage.value === 'device' && config.storage !== 'device';
+    const replacing =
       config.storage !== 'memory' &&
-      (config.storage !== storage.value ||
-        scopeOf(config) !== scopeOf(current) ||
-        !(current.apiKey || current.workerToken)) &&
-      !confirm('Saving this connection will replace the previous saved credentials. Continue?')
-    )
-      return;
+      (config.storage !== storage.value || scopeOf(config) !== scopeOf(current) || !hasKeys);
+    if (unencrypted || replacing) {
+      const action = replacing ? 'Replace saved credentials' : 'Save credentials';
+      if (!confirm(action + (unencrypted ? ' with unencrypted keys on this device?' : '?'))) return;
+    }
     busy = true;
     fields.disabled = save.disabled = true;
     warning.textContent = '';

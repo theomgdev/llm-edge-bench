@@ -1001,12 +1001,8 @@ dialog::backdrop {
 .key-tools:has(button:not([hidden])) {
   margin-bottom: 10px;
 }
-#testOptions summary {
-  color: var(--accent);
-  font-weight: 600;
-}
 #testOptions {
-  font-size: 13px;
+  margin-top: 12px;
 }
 #connectionFields {
   width: 100%;
@@ -1092,6 +1088,10 @@ dialog::backdrop {
   display: block;
   margin-top: 5px;
   color: var(--muted);
+}
+#providerHint:empty,
+#keyState:empty {
+  display: none;
 }
 #providerHint.error {
   color: var(--danger);

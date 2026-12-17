@@ -245,8 +245,8 @@ export class LLMClient {
   #modelError(status, body) {
     const model = message => new LLMError(message,{status,code:'model'});
     if(status===402 || /insufficient_quota|quota[_ ]exceeded|billing_hard_limit|insufficient.?(credits|balance)|resource_exhausted/i.test(body))
-      return model(`Model quota or credit exhausted (HTTP ${status}). Check billing and model limits.`);
-    if(status===429) return model('Rate or quota limit (HTTP 429). Check available credit and wait before trying again.');
+      return model(`Model quota exhausted (HTTP ${status}). Check provider limits.`);
+    if(status===429) return model('Rate or quota limit (HTTP 429). Try again later.');
     if(status===404||status===410||/model_not_found|model_decommissioned|model_retired|model.*no longer (available|supported)/i.test(body))
       return model(`Model unavailable (HTTP ${status}). Verify the model ID and /chat/completions route or choose a current model.`);
     if(status===403 || /model_access_denied|model_permission_denied/i.test(body))

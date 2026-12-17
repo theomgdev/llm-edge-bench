@@ -25,7 +25,7 @@ function templateCard(flow, onPreview) {
   card.innerHTML = `<div class="template-meta"><span>${icon(symbols[flow.category] || 'library')}${esc(flow.category)}</span>
     ${review ? '<span class="judge-tag">LLM judge</span>' : ''}</div>
     <strong>${esc(flow.name)}</strong><p>${esc(flow.description)}</p>
-    <small>${esc(flow.level)} · ${nodes.length} nodes${review ? ' · Extra API call' : ''}</small>
+    <small>${esc(flow.level)} · ${nodes.length} nodes</small>
     <div class="row"><button class="plain preview-template">Preview${icon('right')}</button></div>`;
   card.querySelector('.preview-template').onclick = (event) =>
     onPreview(

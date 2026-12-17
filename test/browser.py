@@ -642,9 +642,14 @@ def credential_test(browser, site, base, model, screenshots):
     page = context.new_page()
     page.set_default_timeout(7000)
     errors = []
-    accept = [True]
+    dialogs = []
+
+    def record_dialog(dialog):
+        dialogs.append(dialog.message)
+        dialog.accept()
+
     page.on("pageerror", lambda e: errors.append(str(e)))
-    page.on("dialog", lambda d: d.accept() if accept[0] else d.dismiss())
+    page.on("dialog", record_dialog)
     page.goto(site)
     click, fill, loc = page.click, page.fill, page.locator
     model.calls.clear()
@@ -652,19 +657,32 @@ def credential_test(browser, site, base, model, screenshots):
     fill("#apiBaseUrl", base)
     fill("#apiKey", "test-only")
     fill("#modelInput", "demo")
-    click("#testOptions summary")
+    click("#btnFetchModels")
+    expect(loc("#discovery select option")).to_have_count(4)
+    expect(loc("#testModel")).to_be_visible()
     click("#checkAccess")
     expect(loc("#probeResult")).to_contain_text("HTTP 200")
-    accept[0] = False
-    click("#testModel")
     assert not model.calls
-    accept[0] = True
     click("#testModel")
     expect(loc("#probeResult")).to_contain_text("Text received")
     assert model.calls == ["Bearer test-only"]
+    assert not dialogs, dialogs
+    expect(loc("#discovery select option")).to_have_count(4)
+    page.select_option("#discovery select", "slow")
+    expect(loc("#probeResult")).to_be_empty()
+    click("#testModel")
+    expect(loc("#stopTest")).to_be_visible()
+    click("#stopTest")
+    expect(loc("#probeResult")).to_have_text("Stopped.")
+    page.select_option("#discovery select", "demo")
+    expect(loc("#modelInput")).to_have_value("demo")
+    expect(loc("#discovery select")).to_have_value("")
+    assert not dialogs, dialogs
+    expect(loc("#probeResult")).to_be_empty()
     if screenshots:
         page.screenshot(path=screenshots / "probe.png")
     for mode in ["session", "device", "vault"]:
+        dialogs.clear()
         page.select_option("#keyStorage", mode)
         if mode == "vault":
             fill("#vaultPassword", "test passphrase abc")
@@ -674,6 +692,7 @@ def credential_test(browser, site, base, model, screenshots):
             fill("#vaultRepeat", "test passphrase abc")
         click("#saveConnection")
         expect(loc("#modalCard")).not_to_be_visible()
+        assert len(dialogs) == (0 if mode == "session" else 1), dialogs
         saved = page.evaluate("JSON.stringify(localStorage)")
         assert ("test-only" in saved) == (mode == "device")
         assert "test passphrase" not in saved
@@ -692,10 +711,11 @@ def credential_test(browser, site, base, model, screenshots):
             click("#unlockVault")
         expect(loc("#apiKey")).to_have_value("test-only")
         expect(loc("#keyStorage")).to_have_value(mode)
+    model.calls.clear()
     click("#lockVault")
     click("#btnRun")
     expect(loc("#unlockPanel")).to_be_visible()
-    assert len(model.calls) == 1
+    assert not model.calls
     if screenshots:
         page.screenshot(path=screenshots / "locked.png")
     click("#forgetKeys")
@@ -709,6 +729,8 @@ def credential_test(browser, site, base, model, screenshots):
     fill("#batchConcurrency", "8")
     fill("#batchRepeats", "3")
     model.calls.clear()
+    dialogs.clear()
+    expect(loc("#batchEstimate")).to_have_text("12 runs")
     click("#batchTest")
     expect(loc("#batchStatus")).to_contain_text("1 passed")
     assert len(model.calls) == 4
@@ -746,6 +768,7 @@ def credential_test(browser, site, base, model, screenshots):
     click("#batchResume")
     expect(loc("#batchStatus")).to_contain_text("Complete")
     assert len(model.calls) == 4
+    assert not dialogs, dialogs
     click("#keepProgress")
     assert not page.evaluate("sessionStorage.getItem('edge_batch_checkpoint')")
     click("#modalClose")
@@ -775,11 +798,9 @@ def judge_test(browser, site, base, model, screenshots):
     context = browser.new_context(viewport={"width": 1300, "height": 860})
     page = context.new_page()
     page.set_default_timeout(8000)
-    errors, accepted = [], [False]
+    errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
-    page.on(
-        "dialog", lambda dialog: dialog.accept() if accepted[0] else dialog.dismiss()
-    )
+    page.on("dialog", lambda dialog: (errors.append(dialog.message), dialog.dismiss()))
     model.calls.clear()
     model.reviews = []
     page.goto(site)
@@ -789,7 +810,7 @@ def judge_test(browser, site, base, model, screenshots):
     fill("#apiKey", "test-only")
     fill("#modelInput", "demo")
     click("#btnFetchModels")
-    expect(loc("#discovery")).to_contain_text("Model list received")
+    expect(loc("#discovery select option")).to_have_count(4)
     click("#saveConnection")
     click("#btnMyFlows")
     click("#btnTemplates")
@@ -828,9 +849,7 @@ def judge_test(browser, site, base, model, screenshots):
     page.select_option("#judgeContext", "answer")
     if screenshots:
         page.screenshot(path=screenshots / "judge-editor.png")
-    click("#btnRun")
     assert not model.calls
-    accepted[0] = True
     click("#btnRun")
     expect(loc("#runStatusText")).to_have_text("fail")
     expect(loc("#metScore")).to_have_text("8.5")

@@ -83,7 +83,7 @@ export async function editBatch(runner) {
       'Batch benchmark',
       `
     <p>${esc(app.flow.name)} · ${esc(config.baseUrl)}</p>
-    ${notice ? `<div class="judge-notice">${esc(notice)}<br>The optional model test checks candidates only.</div>` : ''}
+    ${notice ? `<small>${esc(notice)}</small>` : ''}
     <form id="batchForm"><fieldset id="batchFields">
       <label for="batchModels">Model IDs, one per line</label>
       <textarea id="batchModels" rows="4" required></textarea>
@@ -97,14 +97,13 @@ export async function editBatch(runner) {
     </fieldset></form>
     <div class="actions batch-check">
       <button id="batchTest">Test models</button>
-      <small>Optional · one billable request per model</small>
       <button id="batchUsePassed" hidden>Use passing models</button>
     </div>
     <div id="batchChecks" role="status"></div>
     <p role="status" id="batchStatus"></p><progress id="batchBar" hidden></progress>
     <p id="batchFailure" class="error" role="alert"></p>
     <div id="batchResults"></div>
-    <p id="batchHint" hidden>Results stay in this tab until another batch starts or you reload. Export before leaving.</p>`,
+    <p id="batchHint" hidden>Full results stay in this tab until reload or the next batch.</p>`,
       `<button id="batchDownload" hidden>Export results</button>
      <button id="batchPause" hidden>Pause after active runs</button>
      <button id="batchStop" hidden class="danger">Stop batch</button>
@@ -139,7 +138,7 @@ export async function editBatch(runner) {
       (!hash
         ? 'Reload recovery needs HTTPS or localhost.'
         : keep.checked
-          ? 'One checkpoint per tab. Model IDs and scores only. Export full traces before reloading.'
+          ? 'One checkpoint per tab. Model IDs and scores only.'
           : '');
   };
   explain();
@@ -180,7 +179,7 @@ export async function editBatch(runner) {
     const n = modelIds().length,
       total = n * Number(repeats.value);
     $('batchEstimate').textContent = repeats.validity.valid
-      ? `${total.toLocaleString()} runs · each flow may make multiple paid requests.`
+      ? `${total.toLocaleString()} ${total === 1 ? 'run' : 'runs'}`
       : '';
     resume.hidden =
       !previous?.pending ||
@@ -206,7 +205,7 @@ export async function editBatch(runner) {
   modal.addEventListener('close', () => modal.removeEventListener('cancel', cancel), { once: true });
   function begin(max, testing) {
     runner.controller = new AbortController();
-    window.addEventListener('beforeunload', preventExit);
+    if (!testing) window.addEventListener('beforeunload', preventExit);
     pausing = false;
     $('modalClose').disabled =
       fields.disabled =
@@ -240,13 +239,7 @@ export async function editBatch(runner) {
   test.onclick = async () => {
     if (runner.controller) return;
     const ids = validate();
-    if (
-      !ids ||
-      !confirm(
-        `Send ${ids.length} short chat request(s), one per model, with a 64-token output limit each? Provider charges may apply. This does not run the flow.`,
-      )
-    )
-      return;
+    if (!ids) return;
     const signal = begin(ids.length, true),
       passed = [];
     checks.replaceChildren();
@@ -274,7 +267,7 @@ export async function editBatch(runner) {
         }
         bar.value++;
       }
-      status.textContent = `${signal.aborted || bar.value < bar.max ? 'Stopped' : 'Checked'} · ${passed.length} passed · ${bar.value} / ${ids.length} tested. Availability can change.`;
+      status.textContent = `${signal.aborted || bar.value < bar.max ? 'Stopped' : 'Checked'} · ${passed.length} passed · ${bar.value} / ${ids.length} tested.`;
       filter.hidden = !passed.length || passed.length === ids.length;
       filter.onclick = () => {
         models.value = passed.join('\n');
@@ -351,19 +344,8 @@ export async function editBatch(runner) {
     if (runner.controller || !$('batchForm').reportValidity()) return;
     const ids = validate();
     if (!ids || !app.trusted()) return;
-    if (
-      !continuing &&
-      previous?.pending &&
-      !confirm('Start over and replace pending results? This can repeat paid requests.')
-    )
+    if (!continuing && previous?.pending && !confirm('Discard pending progress and start a new batch?'))
       return;
-    if (
-      continuing &&
-      (previous?.recovered || previous?.runs.some((r) => !completed(r))) &&
-      !confirm('Resume unfinished runs from their first step? Interrupted calls may have been billed.')
-    )
-      return;
-    if (notice && !confirm(notice + '\nRun this batch with the judge?')) return;
     const count = Number(repeats.value),
       total = count * ids.length;
     const parallel = Number(concurrency.value);
