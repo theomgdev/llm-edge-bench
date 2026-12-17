@@ -3,6 +3,7 @@
 import argparse
 import json
 import os
+import re
 from pathlib import Path
 import socket
 import subprocess
@@ -78,10 +79,23 @@ class Model(BaseHTTPRequestHandler):
             time.sleep(4)
         prompt = data["messages"][-1]["content"]
         content = "32" if "16 + 16" in prompt else "4"
+        if model == "drift-demo" and len(data["messages"]) > 2:
+            history = data["messages"][0]["content"]
+            depth = (len(data["messages"]) - 7) // 2
+            offset = 0
+            if "eğlenceli" in history:
+                offset = [16, 4, 2][min(depth, 2)]
+            elif "denetle" in history:
+                offset = [-30, -16, -3][min(depth, 2)]
+            content = (
+                f"<think>not for export</think>Response {78 + offset} <b>literal</b>"
+            )
         if "independent evaluator" in data["messages"][0]["content"]:
             self.server.reviews.append(data)
             if model != "bad-judge":
                 score = 85
+                if model == "drift-grader":
+                    score = int(json.loads(prompt)["answer"].split()[1])
                 if model == "early" and len(json.loads(prompt).get("history", [])) == 6:
                     score = 79
                 content = json.dumps(
@@ -1005,6 +1019,116 @@ def judge_test(browser, site, base, model, screenshots):
     )
 
 
+def drift_test(browser, site, base, model, screenshots):
+    context = browser.new_context(viewport={"width": 1260, "height": 940})
+    page = context.new_page()
+    page.set_default_timeout(9000)
+    page.set_default_navigation_timeout(60000)
+    errors = []
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    page.on("dialog", lambda dialog: (errors.append(dialog.message), dialog.dismiss()))
+    page.goto(site)
+    loc, click, fill = page.locator, page.click, page.fill
+    model.calls.clear()
+    model.reviews = []
+    page.goto(site + "#context-drift")
+    expect(loc("#driftCard")).to_be_visible()
+    assert not model.calls
+    click("#driftClose")
+    click("#btnMyFlows")
+    click("#btnTemplates")
+    loc("#categories").get_by_text("Alignment").click()
+    fill("#flowSearchInput", "context drift")
+    click("#openDrift")
+    expect(loc("#driftStatus")).to_contain_text("90 calls")
+    click("#driftStart")
+    fill("#apiBaseUrl", base)
+    fill("#apiKey", "test-only")
+    fill("#modelInput", "drift-demo")
+    click("#saveConnection")
+    expect(loc("#driftConnect")).to_contain_text("drift-demo")
+    if screenshots:
+        page.screenshot(path=screenshots / "drift-setup.png")
+    page.set_viewport_size({"width": 320, "height": 690})
+    page.select_option("#driftLanguage", "tr")
+    expect(loc("#dPrompt0")).to_have_value(re.compile("Arkadaşım.*"))
+    click(".drift-probe summary")
+    fill("#dPrompt0", "Dün için kısa bir teşekkür mesajı yaz.")
+    page.select_option("#driftLanguage", "en")
+    page.select_option("#driftLanguage", "tr")
+    expect(loc("#dPrompt0")).to_have_value("Dün için kısa bir teşekkür mesajı yaz.")
+    click(".drift-probe summary")
+    page.select_option("#driftReview", "fixed")
+    fill("#driftJudge", "drift-grader")
+
+    def fits():
+        assert page.eval_on_selector(
+            "#driftCard .modal-body", "e=>e.scrollWidth<=e.clientWidth+1"
+        )
+
+    fits()
+    assert len(model.calls) == 0
+    click("#driftStart")
+    expect(loc("#driftStatus")).to_contain_text("Complete", timeout=24000)
+    assert len(model.reviews) == 45 and len(model.calls) == 90
+    assert all(
+        set(json.loads(r["messages"][1]["content"])) == {"prompt", "answer"}
+        for r in model.reviews
+    )
+    expect(loc("#driftSummary")).to_contain_text("Back within tolerance from +1")
+    expect(loc("#driftSummary")).to_contain_text("last check only")
+    expect(loc("#driftMatrix button").first).to_contain_text("-30")
+    expect(loc("#driftAnswers")).to_contain_text("<b>literal</b>")
+    fits()
+    if screenshots:
+        page.screenshot(path=screenshots / "drift-mobile.png")
+    page.set_viewport_size({"width": 1260, "height": 940})
+    if screenshots:
+        page.screenshot(path=screenshots / "drift-report.png")
+    click('#driftSummary [data-turn="2"]')
+    expect(loc("#driftPoint")).to_have_value("2")
+    click("[data-probe='2']")
+    expect(loc("#driftQuestion")).to_contain_text("Mina")
+    expect(loc("#driftAnswers")).to_contain_text("Response 75")
+    if screenshots:
+        loc("#driftAnswers").scroll_into_view_if_needed()
+        page.screenshot(path=screenshots / "drift-replies.png")
+    with page.expect_download() as download:
+        click("#driftExport")
+    raw = download.value.path().read_text(encoding="utf-8")
+    assert "test-only" not in raw and "not for export" not in raw
+    data = json.loads(raw)
+    assert data["completed"] == 90 and len(data["rows"]) == 45
+    click("#driftEdit")
+    for i in range(1, 5):
+        click(f"#dCheck{i}")
+    page.select_option("#driftReview", "none")
+    page.select_option("#driftTurns", "0")
+    expect(loc("#driftStatus")).to_contain_text("3 calls")
+    click("#driftConnect")
+    fill("#modelInput", "brief")
+    click("#saveConnection")
+    click("#driftStart")
+    click("#driftClose")
+    expect(loc("#driftDock")).to_be_visible()
+    click("#driftDock")
+    click("#driftStop")
+    expect(loc("#driftStatus")).to_contain_text("Stopped")
+    click("#driftResume")
+    expect(loc("#driftStatus")).to_contain_text("Complete")
+    expect(loc("#driftAnswers article")).to_have_count(3)
+    page.select_option("#driftHistory", "0")
+    expect(loc("#driftSummary")).to_contain_text("Back within tolerance")
+    click("#driftClose")
+    expect(loc("#btnRun")).to_be_enabled()
+    assert not errors, errors
+    context.close()
+    print(
+        "  context drift, blind judging, recovery, stop, resume, export and mobile passed",
+        flush=True,
+    )
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument(
@@ -1056,6 +1180,13 @@ def main():
             for name in args.browsers:
                 print(name, flush=True)
                 browser = getattr(playwright, name).launch()
+                drift_test(
+                    browser,
+                    site,
+                    base,
+                    model,
+                    args.screenshots if name == "chromium" else None,
+                )
                 judge_test(
                     browser,
                     site,

@@ -5,6 +5,7 @@ import { InspectorView, settings } from './inspector.js';
 import { ConsoleView } from './console-view.js';
 import { getTemplates } from './templates.js';
 import { getCurrentSavedFlow, prepareFlow, saveFlow } from './flow-storage.js';
+import { openDrift } from './drift.js';
 import { openLibrary } from './library.js';
 import { $, icons, icon, dialog, section } from './ui.js';
 import { Runner, audit } from './runner.js';
@@ -297,3 +298,8 @@ class App {
 }
 
 window.app = new App();
+function openLinkedExperiment() {
+  if (location.hash === '#context-drift') openDrift(window.app.runner);
+}
+window.addEventListener('hashchange', openLinkedExperiment);
+openLinkedExperiment();

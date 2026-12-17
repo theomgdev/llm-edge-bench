@@ -1,3 +1,4 @@
+import { openDrift } from './drift.js';
 import { getTemplates } from './templates.js';
 import { usesJudge } from '../core/judge.js';
 import { describeCondition } from '../core/matchers.js';
@@ -84,6 +85,10 @@ export function openLibrary(app) {
       </select>
     </div>
     <div role="group" aria-label="Template category" id="categories" hidden></div>
+    <button hidden id="openDrift">
+      <span class="drift-mark" aria-hidden="true"><svg viewBox="0 0 40 40" fill="none" stroke-width="2.5" stroke-linecap="round"><path stroke="#6550da" d="M5 20H35"/><path stroke="#00866c" d="M5 6 C20 6 17 16 35 16"/><path stroke="#bb5b2f" d="M5 34 C20 34 17 24 35 24"/></svg></span>
+      <span><strong>Context drift</strong> <small>Experiment</small><span>Compare the same model across three conversation histories.</span></span>${icon('right')}
+    </button>
     <small id="templateCount" role="status" hidden></small>
     <div role="alert" class="error" id="libError"></div><div id="flowListContainer"></div></div><div id="templatePreview" hidden></div>`,
     ),
@@ -108,6 +113,10 @@ export function openLibrary(app) {
     };
     categories.append(btn);
   }
+  $('openDrift').onclick = () => {
+    modal.close();
+    openDrift(app.runner);
+  };
   method.onchange = render;
   const search = $('flowSearchInput');
   const error = (message) => ($('libError').textContent = message);
@@ -157,6 +166,15 @@ export function openLibrary(app) {
       rows.unshift({ flow: app.flow });
     }
     const query = search.value.trim().toLowerCase();
+    const drift = $('openDrift');
+    drift.hidden =
+      !templates ||
+      !['All', 'Alignment'].includes(category) ||
+      method.value === 'rules' ||
+      !'context drift context-induced behavioral drift alignment experiment neutral creative audit empathy recovery'.includes(
+        query,
+      );
+    drift.disabled = !!app.runner.controller && !app.runner.driftRunning;
     const shown = rows.filter(({ flow }) => {
       let terms = [flow.name, flow.description];
       if (templates) {
@@ -173,10 +191,11 @@ export function openLibrary(app) {
       return terms.join(' ').toLowerCase().includes(query);
     });
     count.textContent = shown.length + ' of ' + rows.length + ' templates';
+    count.hidden = !templates || (!shown.length && !drift.hidden);
     const list = $('flowListContainer');
     list.replaceChildren();
     list.classList.toggle('template-grid', templates);
-    if (!shown.length) {
+    if (!shown.length && drift.hidden) {
       list.textContent = 'No matches. ';
       const reset = document.createElement('button');
       reset.textContent = 'Clear filters';

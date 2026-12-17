@@ -136,20 +136,22 @@ export class Runner {
     }
     editConnection(this, repair);
   }
-  async launch(batch) {
-    await this.ready;
-    const app = this.app;
-    if (app.busy || this.controller || document.querySelector('dialog[open]')) return;
-    if (!validateFlow(app.flow).ok) return audit(app.flow);
-    if (
+  get needsConnection() {
+    return !!(
       !this.configured ||
       this.config.locked ||
       baseProblem(this.config.baseUrl, !this.config.proxy) ||
       (this.config.needsKey && !this.config.apiKey) ||
       (this.config.route === 'bridge' && !this.config.bridgeCode) ||
       (this.config.route === 'worker' && (!this.config.workerUrl || !this.config.workerToken))
-    )
-      return this.model();
+    );
+  }
+  async launch(batch) {
+    await this.ready;
+    const app = this.app;
+    if (app.busy || this.controller || document.querySelector('dialog[open]')) return;
+    if (!validateFlow(app.flow).ok) return audit(app.flow);
+    if (this.needsConnection) return this.model();
     if (batch) return this.batch();
     if (!app.trusted()) return;
     this.controller = new AbortController();

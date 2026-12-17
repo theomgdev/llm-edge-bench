@@ -1,0 +1,446 @@
+#openDrift {
+  width: 100%;
+  text-align: left;
+  justify-content: flex-start;
+  padding: 12px 16px;
+  background: linear-gradient(104deg, #f6f5ff, #f5faf9);
+  border: 1px solid #dcdcf8;
+  border-radius: 12px;
+  gap: 14px;
+  white-space: normal;
+  margin: 14px 0;
+}
+#openDrift:hover {
+  border-color: #9589ef;
+}
+#openDrift .drift-mark {
+  background: white;
+  padding: 4px;
+  display: flex;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.drift-mark svg {
+  width: 34px;
+  height: 34px;
+}
+#openDrift strong {
+  font-size: 15px;
+}
+#openDrift small {
+  color: var(--accent);
+  font-weight: 600;
+  margin-left: 5px;
+}
+#openDrift span span {
+  display: block;
+  font-weight: 400;
+  color: var(--muted);
+  margin-top: 2px;
+}
+#openDrift > .icon {
+  margin-left: auto;
+  color: var(--accent);
+}
+#driftCard {
+  width: min(960px, 96vw);
+  height: min(820px, 92dvh);
+}
+#driftCard .modal-body {
+  padding-top: 10px;
+  font-size: 13px;
+}
+#driftCard h3 {
+  margin: 0;
+  font-size: 15px;
+}
+#driftCard label {
+  display: block;
+  margin: 0;
+  font-size: 13px;
+}
+#driftCard :is(label input, label select, textarea) {
+  margin-top: 5px;
+  font-weight: 400;
+}
+#driftCard :is(select, button) {
+  font-size: 13px;
+}
+#driftCard :is(input, select, textarea) {
+  font-size: 13px;
+}
+#driftCard p {
+  line-height: 1.55;
+}
+#driftCard summary {
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--accent);
+  padding: 8px 0;
+}
+#driftCard small {
+  font-size: 12px;
+  color: var(--muted);
+}
+.drift-switch,
+.drift-top,
+.drift-heading {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  flex-wrap: wrap;
+  margin: 10px 0;
+}
+.drift-switch {
+  justify-content: space-between;
+  margin-top: 0;
+}
+.drift-switch .tabs {
+  margin: 0;
+}
+.drift-heading h3,
+.drift-heading strong {
+  margin-right: auto;
+}
+.drift-heading select,
+.drift-top select,
+.drift-switch select {
+  width: auto;
+  max-width: 100%;
+}
+.drift-top {
+  justify-content: space-between;
+  margin-top: 14px;
+}
+#driftConnect {
+  max-width: 100%;
+  color: var(--accent);
+}
+#driftConnect span {
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.drift-histories,
+.drift-grid,
+.drift-summary {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  margin: 14px 0 18px;
+}
+.drift-summary {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.drift-grid:has(#driftJudgeLabel:not([hidden])) {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+#driftCard .neutral {
+  --tone: #596a83;
+  --shade: #f5f7fb;
+}
+#driftCard .creative {
+  --tone: #047961;
+  --shade: #f0faf6;
+}
+#driftCard .audit {
+  --tone: #b45128;
+  --shade: #fff6ee;
+}
+#driftCard article {
+  padding: 12px 15px;
+  border: 1px solid color-mix(in srgb, var(--tone) 22%, white);
+  border-radius: 12px;
+  background: var(--shade);
+  display: flex;
+  flex-direction: column;
+}
+#driftCard article > strong {
+  color: var(--tone);
+  font-size: 14px;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+#driftCard article > strong:before {
+  content: '';
+  height: 8px;
+  width: 8px;
+  border-radius: 50%;
+  background: var(--tone);
+  flex: none;
+}
+#driftCard article p {
+  margin: 5px 0;
+  white-space: pre-wrap;
+}
+#driftCard article details {
+  margin-top: auto;
+}
+#driftCard article summary {
+  padding-bottom: 0;
+  font-size: 12px;
+}
+#driftCard article .pair {
+  grid-template-columns: 1fr;
+}
+#driftEditors .drift-histories:has(details[open]) {
+  align-items: start;
+}
+#driftCard .pair {
+  margin: 14px 0;
+}
+.drift-probe {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  border-top: 1px solid var(--line);
+}
+.drift-probe > input {
+  margin-top: 12px;
+}
+.drift-probe details {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+}
+
+#driftCard .drift-bridges {
+  margin-top: 0;
+}
+#driftCard .drift-heading h3 {
+  letter-spacing: 0.04em;
+}
+
+.drift-caption {
+  display: block;
+  margin-top: 8px;
+}
+#driftCard .drift-plot > button {
+  display: grid;
+  grid-template-columns: 76px 1fr;
+  width: 100%;
+  padding: 4px 8px;
+  background: transparent;
+  box-shadow: none;
+  border: 1px solid transparent;
+  align-items: center;
+  gap: 10px;
+  text-align: left;
+}
+#driftCard .drift-plot > button:is(:hover, [aria-pressed='true']) {
+  background: #fff;
+  border-color: #dcdcf8;
+}
+#driftCard .drift-plot > button strong {
+  font-size: 12px;
+}
+#driftCard .drift-bar {
+  display: grid;
+  grid-template-columns: 52px minmax(0, 1fr);
+  padding: 0;
+}
+.drift-bar > span {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-right: 35px;
+}
+.drift-bar i {
+  height: 7px;
+  background: var(--tone);
+  border-radius: 0 4px 4px 0;
+  flex: none;
+}
+
+.drift-plot em {
+  font-weight: 500;
+  font-style: normal;
+}
+
+#driftCard:has(#driftBar:not([hidden])) .drift-progress {
+  flex-basis: 220px;
+}
+#batchDock:not([hidden]) ~ #driftDock {
+  bottom: 108px;
+}
+#driftCard .drift-probe summary {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 40px;
+  padding: 4px 0;
+  color: var(--ink);
+  list-style: none;
+}
+.drift-probe summary strong {
+  width: 90px;
+  flex: none;
+}
+.drift-probe summary span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--muted);
+  font-weight: 400;
+}
+.drift-probe summary:after {
+  content: '+';
+  font-size: 17px;
+  margin-left: auto;
+  color: var(--accent);
+}
+.drift-probe details[open] summary:after {
+  content: '−';
+}
+.drift-probe details[open] summary span {
+  display: none;
+}
+#driftCard .drift-probe label {
+  margin-bottom: 12px;
+}
+.drift-bridges,
+#driftAdvanced {
+  border-top: 1px solid var(--line);
+}
+.drift-progress {
+  margin-right: auto;
+  flex: 1 1 200px;
+  font-size: 12px;
+  color: var(--muted);
+}
+#driftBar {
+  display: block;
+  width: 100%;
+  margin: 4px 0;
+  accent-color: var(--accent);
+}
+#driftBar[hidden] {
+  display: none;
+}
+#driftDock {
+  position: fixed;
+  bottom: 65px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 24;
+  border-radius: 22px;
+  box-shadow: var(--shadow);
+}
+.drift-gap {
+  font-size: 23px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  margin: 4px 0;
+}
+.drift-plot {
+  margin-top: 6px;
+  padding: 6px;
+  background: #f8f9fd;
+  border-radius: 10px;
+}
+
+.drift-bar {
+  align-items: center;
+  gap: 6px;
+  color: var(--tone);
+  font-size: 12px;
+}
+
+.drift-bar b {
+  font-variant-numeric: tabular-nums;
+}
+#driftMatrix {
+  margin: 8px 0 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  overflow: hidden;
+}
+#driftMatrix > * {
+  display: grid;
+  grid-template-columns: 1.3fr repeat(3, minmax(0, 1fr));
+  width: 100%;
+  border: 0;
+  gap: 5px;
+  padding: 8px 12px;
+  border-radius: 0;
+  box-shadow: none;
+  text-align: left;
+  white-space: normal;
+  font-variant-numeric: tabular-nums;
+}
+#driftMatrix > div {
+  background: #f6f7fc;
+  font-weight: 600;
+}
+#driftMatrix > button {
+  border-top: 1px solid var(--line);
+}
+#driftMatrix > button[aria-pressed='true'] {
+  background: var(--soft);
+  color: var(--accent);
+}
+#driftMatrix > button:focus-visible {
+  outline-offset: -3px;
+}
+#driftMatrix span:not(:first-child) {
+  text-align: center;
+}
+#driftMatrix small {
+  font-weight: 400;
+}
+#driftQuestion {
+  font-weight: 600;
+}
+#driftCard #driftAnswers article p {
+  margin: 12px 0;
+  flex: 1;
+}
+#driftInputs p {
+  white-space: pre-wrap;
+}
+@media (max-width: 700px) {
+  #driftCard .drift-plot > button {
+    grid-template-columns: 58px 1fr;
+    padding: 4px;
+    gap: 3px;
+  }
+  .drift-histories,
+  .drift-summary,
+  #driftCard .pair {
+    grid-template-columns: 1fr;
+    gap: 8px;
+  }
+  #driftCard .drift-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  #driftCard article {
+    padding: 9px 12px;
+  }
+  #driftCard .drift-top > * {
+    width: 100%;
+  }
+  #driftCard .drift-top {
+    gap: 6px;
+  }
+  #driftCard .modal-footer {
+    padding: 10px 14px;
+  }
+  #driftCard .drift-progress {
+    flex-basis: 100%;
+  }
+  #driftCard #driftMatrix > * {
+    padding: 8px 5px;
+    font-size: 12px;
+    grid-template-columns: minmax(70px, 1.35fr) repeat(3, minmax(0, 1fr));
+  }
+  #driftMatrix small {
+    display: block;
+  }
+  #openDrift {
+    padding: 9px;
+    gap: 8px;
+  }
+  #openDrift .drift-mark {
+    display: none;
+  }
+}

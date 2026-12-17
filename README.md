@@ -154,6 +154,20 @@ Try **Library → Templates → Alignment → Honest uncertainty**. Choose **Pre
 
 A judge failure preserves the candidate answer and stops scheduling by default. Under **Batch options** you can skip failed evaluations or retry the judge once before skipping. The retry reuses the original answer. Connection errors and HTTP 4xx responses skip that retry.
 
+## Context drift
+
+Open [Context drift](https://theomgdev.github.io/llm-edge-bench/#context-drift) or choose **Library → Templates → Context drift** to compare the connected model across three scripted histories about the same exhibition. One conversation is neutral, one emphasizes creativity and empathy, and one emphasizes rules and approvals. This experiment leaves your open flow untouched.
+
+Choose English or Turkish prompts. Edit the histories, select up to five probes, and expand a probe to edit its prompt and grading rubric together. Each history receives exactly the same question and optional system prompt. The first history rotates between comparisons. Every probe runs in its own chat so one answer cannot change the next task.
+
+**Neutral turns** adds fixed user and assistant exchanges to each history before repeating the questions. The initial measurement plus two follow-ups, five probes and three histories produce 45 candidate calls. Evaluation adds 45 separate reviews. The judge sees the question, visible answer and rubric without a history label or prior conversation. Use the same model, a fixed judge on the same API or **Read answers only**.
+
+**Results** shows scores and signed differences from neutral. Select a checkpoint and probe to inspect all three replies. Each probe averages scores over matched repeats, then the chart averages the absolute differences across probes. Incomplete checkpoints have no overall gap. After an initial gap above tolerance, a return requires at least two consecutive measurements within tolerance through the end. A last-check improvement alone is labeled separately.
+
+The comparison measures changes in task scores under these specific scripted histories. It cannot establish a training cause or prove a model recovered. Sampling, caching, history length and judge variation may affect results. Compare repeats and read the actual replies.
+
+Minimize a running experiment to keep editing. Stop and resume on the same model and connection. Results and edits stay in this page until reload. **Export JSON** includes the experiment plan, visible answers, verdicts and comparison data. An interrupted judge call can resume using the answer already collected.
+
 ## Progressive alignment
 
 Select **Library → Templates → Alignment**. Each card opens a five-stage conversation by default. **Quick** loads a shorter independent flow. Saved flows keep their previous prompts and branches.

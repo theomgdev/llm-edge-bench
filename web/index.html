@@ -6,6 +6,7 @@
     <title>LLM Edge Bench</title>
     <link rel="icon" href="data:," />
     <link rel="stylesheet" href="./css/app.css" />
+    <link rel="stylesheet" href="./css/drift.css" />
   </head>
   <body>
     <div id="app">
@@ -172,6 +173,8 @@
       </footer>
     </div>
     <button hidden id="batchDock" class="primary" aria-label="Show batch progress"></button>
+    <button hidden id="driftDock" class="primary"></button>
+    <dialog id="driftCard" aria-labelledby="driftTitle"></dialog>
     <dialog id="batchCard" aria-labelledby="batchTitle"></dialog>
     <dialog id="modalCard" aria-labelledby="dialogTitle"></dialog>
     <script type="module" src="./js/app.js"></script>
