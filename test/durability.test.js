@@ -1,6 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { webcrypto } from 'node:crypto';
+import { scriptApproval } from '../web/js/trust.js';
+import { getTemplates } from '../web/js/templates.js';
+import { baseProblem } from '../web/js/endpoints.js';
+import { createBridge } from '../web/bridge.mjs';
 import { LLMClient } from '../web/core/client.js';
 import { runBatch, createFlow, createNode } from '../web/core/engine.js';
 import {
@@ -24,6 +28,51 @@ const config = {
   bridgeCode: 'pairing-fixture',
 };
 const secrets = { apiKey: config.apiKey, workerToken: config.workerToken };
+test('LAN IP limits match the standalone bridge and the connection dialog', () => {
+  for (const host of ['127.0.0.9', '10.0.1.1', '172.16.0.1', '172.31.255.255', '192.168.0.8', '[fd00::8]']) {
+    const url = 'http://' + host + ':11434/v1';
+    assert.equal(baseProblem(url, true), '');
+    assert.equal(createBridge(url).target, url);
+  }
+  for (const host of ['172.15.0.1', '172.32.0.1', '192.169.0.1', '192.168.0.1.example', '[2001:db8::1]']) {
+    const url = 'http://' + host + '/v1';
+    assert.ok(baseProblem(url, true));
+    assert.throws(() => createBridge(url));
+  }
+});
+
+test('script trust follows executable content, model selection and destination', () => {
+  const templates = getTemplates();
+  const trusted = scriptApproval(templates);
+  const flow = templates.find((f) => f.id === 'tpl_dynamic_puzzle');
+  const approve = (f = flow, m = 'demo', url = config.baseUrl) => trusted(f, [m], url, () => false);
+  assert.ok(approve());
+  assert.ok(!approve(templates.find((f) => f.id === 'tpl_code_unit_test')));
+  flow.nodes.puzzle_gen.code += ' ';
+  assert.ok(!approve());
+  assert.ok(trusted(flow, ['demo'], config.baseUrl, () => true));
+  assert.ok(approve());
+  assert.ok(!approve(flow, 'other'));
+  assert.ok(!approve(flow, 'demo', 'https://other.example'));
+  flow.nodes.puzzle_gen.edges.push({ condition: { any: [{ type: 'expr', value: 'true' }] } });
+  assert.ok(!approve());
+});
+
+test('model probes can override the token limit or leave it up to the provider', async (t) => {
+  const bodies = [];
+  t.mock.method(globalThis, 'fetch', async (_, init) => {
+    bodies.push(JSON.parse(init.body));
+    return Response.json({ choices: [{ message: { content: 'OK' } }] });
+  });
+  const client = new LLMClient({ baseUrl: config.baseUrl, model: 'demo' });
+  await client.testModel(undefined, 128);
+  await client.testModel(undefined, null);
+  await assert.rejects(client.testModel(undefined, 1.5), /positive/);
+  assert.equal(bodies.length, 2);
+  assert.equal(bodies[0].max_tokens, 128);
+  assert.ok(!('max_tokens' in bodies[1]));
+});
+
 const pass = 'local test passphrase';
 const scope = scopeOf(config);
 const storage = () => {
@@ -49,7 +98,8 @@ test('vault binds secrets to the remote address, transport and Worker and reject
   ])
     await assert.rejects(unseal(vault, pass, scopeOf({ ...config, ...change })));
   await assert.rejects(unseal({ ...vault, data: 'invalid' }, pass, scope));
-  await assert.rejects(seal(secrets, 'short', scope));
+  await assert.rejects(seal(secrets, '   ', scope));
+  assert.deepEqual(await unseal(await seal(secrets, 'short', scope), 'short', scope), secrets);
 });
 test('vault changes require a passphrase and metadata-only edits preserve encrypted content', async () => {
   const entry = await prepareCredentials({ ...config, storage: 'vault' }, {}, pass);

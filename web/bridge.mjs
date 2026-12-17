@@ -3,7 +3,10 @@ import { randomBytes } from 'node:crypto';
 import { createServer } from 'node:http';
 import { pathToFileURL } from 'node:url';
 
-const local = (url) => ['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname);
+const local = (url) => ['localhost', '[::1]'].includes(url.hostname) || /^127\.\d+\.\d+\.\d+$/.test(url.hostname);
+// Standalone download. Keep private address handling in sync with web/js/endpoints.js.
+const lan = (url) => /^(?:10\.\d+|192\.168|172\.(?:1[6-9]|2\d|3[01]))\.\d+\.\d+$/.test(url.hostname) ||
+  /^\[f[cd][0-9a-f]{2}:/.test(url.hostname);
 const http = (url) =>
   ['http:', 'https:'].includes(url.protocol) && !url.username && !url.password && !url.search && !url.hash;
 
@@ -14,8 +17,8 @@ export function createBridge(
 ) {
   const upstream = new URL(base);
   const page = new URL(site);
-  if ((!local(upstream) && upstream.protocol !== 'https:') || !http(upstream))
-    throw new Error('Use a loopback or HTTPS API base URL.');
+  if ((!local(upstream) && !lan(upstream) && upstream.protocol !== 'https:') || !http(upstream))
+    throw new Error('Use a local IP address or HTTPS API base URL.');
   if (!http(page) || page.pathname !== '/' || (!local(page) && page.protocol !== 'https:'))
     throw new Error('Use a single HTTPS site origin or a local development origin.');
   const target = upstream.href.replace(/\/+$/, '');

@@ -13,6 +13,28 @@ const reviewer = (score, answer = 'ok') =>
     messages[0].content.includes('independent evaluator') ? grade(score) : answer,
   );
 
+test('flexible verdicts use an explicit scale and reject ambiguous prose', () => {
+  for (const text of ['85', 'Score: 85/100\nReason: good', '{"score":"85"}']) {
+    assert.throws(() => parseVerdict({ text }));
+    assert.equal(parseVerdict({ text }, 'flexible').score, 85);
+  }
+  for (const text of ['4/5', '101', '85 because 10', '80.5'])
+    assert.throws(() => parseVerdict({ text }, 'flexible'));
+});
+
+test('one optional judge retry preserves the answer and counts each request', async () => {
+  const flow = sample('review');
+  flow.settings.judge = { format: 'flexible' };
+  let n = 0;
+  const client = new MockClient(() => ['candidate', 'bad verdict', 'Score: 92/100'][n++]);
+  const run = await runFlow(flow, client, { retryJudge: true });
+  assert.equal(run.score, 92);
+  assert.equal(run.steps[0].answer, 'candidate');
+  assert.equal(run.usage.judgeRequests, 2);
+  assert.equal(run.usage.requests, 3);
+  assert.equal(run.steps[0].judge.usage.requests, 2);
+});
+
 test('templates are portable, categorized and have distinct IDs', async () => {
   const templates = getTemplates();
   assert.equal(new Set(templates.map((t) => t.id)).size, templates.length);

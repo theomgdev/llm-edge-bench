@@ -72,6 +72,7 @@ export function settings(app, reset = false) {
       ${modelField('setJudgeModel', s.judge?.model, 'Same as candidate')}${modelOptions(app, 'flowJudgeChoices')}
       ${area('setJudgeSystem', 'Judge system prompt', s.judge?.systemPrompt, 3)}
       ${num('setJudgeTemp', 'Judge temperature', s.judge?.temperature, 'min="0" max="2" step="any" placeholder="Provider default"')}
+      ${select('judgeFormat', 'Accepted verdicts', s.judge?.format || 'json', { json: 'JSON with score and reason', flexible: 'JSON or score out of 100' })}
       ${hint('Uses the current API. Use a fixed judge for consistent batch comparisons.')}
     </details>
     <h3>Execution limits</h3>
@@ -151,7 +152,8 @@ export function settings(app, reset = false) {
       systemPrompt: get('setJudgeSystem'),
       temperature: get('setJudgeTemp'),
     };
-    if (judge.model || judge.systemPrompt || judge.temperature != null) s.judge = judge;
+    if (get('judgeFormat') === 'flexible') judge.format = 'flexible';
+    if (judge.model || judge.systemPrompt || judge.temperature != null || judge.format) s.judge = judge;
     else delete s.judge;
     if (s.params.temperature === null) delete s.params.temperature;
     app.flow.description = get('description');

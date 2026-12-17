@@ -1,3 +1,4 @@
+import { stamp, saveHistory, historyEntries, readHistory, forgetHistory } from './batch-history.js';
 import { LLMClient } from '../core/client.js';
 import { judgeNotice } from '../core/judge.js';
 import { runBatch, summarize } from '../core/engine.js';
@@ -64,16 +65,34 @@ function showReviews(container, runs) {
 
 export async function editBatch(runner) {
   const { app, config } = runner;
-  const notice = judgeNotice(app.flow);
-  const flowKey = JSON.stringify(app.flow);
-  const hash = await fingerprint(flowKey, config.baseUrl).catch(() => '');
-  if ($('modalCard').open || app.busy) return;
-  let previous = runner.lastBatch;
-  if (previous?.flowKey !== flowKey || previous.baseUrl !== config.baseUrl) previous = null;
+  const flow = structuredClone(app.flow);
+  const notice = judgeNotice(flow);
+  const destination = () => JSON.stringify([config.baseUrl, config.route, config.workerUrl]);
+  const originalDestination = destination();
+  const flowKey = JSON.stringify(flow);
+  const [hash, group] = await Promise.all(
+    [flowKey, flow.id].map((k) => fingerprint(k, config.baseUrl).catch(() => '')),
+  );
+  if (
+    document.querySelector('dialog[open]') ||
+    app.busy ||
+    runner.controller ||
+    flowKey !== JSON.stringify(app.flow)
+  )
+    return;
+  const entries = new Map(
+    [...runner.batches].filter(([, b]) => b.flowId === flow.id && b.baseUrl === config.baseUrl),
+  );
+  const matches = (b) => (b.flowKey != null ? b.flowKey === flowKey : b.hash === hash);
+  let previous = [...entries.values()].filter(matches).at(-1);
   let saved = null,
     storageError = '';
   try {
     saved = loadCheckpoint(hash, flowKey, config.baseUrl);
+    if (saved && !entries.has(stamp(saved).id)) {
+      saved.flowId = flow.id;
+      entries.set(saved.id, saved);
+    }
     previous ||= saved;
   } catch {
     storageError = 'Could not read saved progress in this tab.';
@@ -82,17 +101,40 @@ export async function editBatch(runner) {
     section(
       'Batch benchmark',
       `
-    <p>${esc(app.flow.name)} · ${esc(config.baseUrl)}</p>
+    <p>${esc(flow.name)} · ${esc(config.baseUrl)}</p>
+    <details id="batchHistory" hidden>
+      <summary>Batch history</summary>
+      <div class="row">
+        <select id="historyList" aria-label="Previous batches"></select>
+        <button id="historyOpen">Open</button><button id="historyDelete" class="danger">Delete</button>
+      </div>
+      <small>Earlier versions can be viewed and exported. Resume requires the original flow and API.</small>
+    </details>
     ${notice ? `<small>${esc(notice)}</small>` : ''}
     <form id="batchForm"><fieldset id="batchFields">
       <label for="batchModels">Model IDs, one per line</label>
       <textarea id="batchModels" rows="4" required></textarea>
       <div class="pair">
-        <div><label for="batchRepeats">Repeats per model</label><input type="number" id="batchRepeats" value="3" min="1" max="1000" required></div>
-        <div><label for="batchConcurrency">Concurrency</label><input type="number" id="batchConcurrency" value="2" min="1" max="10" required></div>
+        <div><label for="batchRepeats">Repeats per model</label><input type="number" id="batchRepeats" value="3" min="1" required></div>
+        <div><label for="batchConcurrency">Concurrency</label><input type="number" id="batchConcurrency" value="2" min="1" max="256" required></div>
       </div>
       <p id="batchEstimate"></p>
-      <label class="check"><input type="checkbox" id="keepProgress"> Keep scores and pending jobs on reload in this tab</label>
+      <details id="batchOptions">
+        <summary>Batch options</summary>
+        ${
+          notice
+            ? `<label for="judgePolicy">If the judge fails</label>
+        <select id="judgePolicy">
+          <option value="stop">Stop scheduling</option>
+          <option value="skip">Skip failed runs and continue</option>
+          <option value="retry">Retry the judge once, then skip</option>
+        </select>`
+            : ''
+        }
+        <label class="check"><input type="checkbox" id="keepProgress"> Restore the latest batch on reload in this tab</label>
+        <label class="check"><input type="checkbox" id="rememberHistory"> Save batch history on this device</label>
+        <small>Recovery saves model IDs, metrics and progress only.</small>
+      </details>
       <small id="checkpointInfo" role="status"></small>
     </fieldset></form>
     <div class="actions batch-check">
@@ -103,15 +145,55 @@ export async function editBatch(runner) {
     <p role="status" id="batchStatus"></p><progress id="batchBar" hidden></progress>
     <p id="batchFailure" class="error" role="alert"></p>
     <div id="batchResults"></div>
-    <p id="batchHint" hidden>Full results stay in this tab until reload or the next batch.</p>`,
+    <p id="batchHint" hidden>Previous runs are available in Batch history.</p>`,
       `<button id="batchDownload" hidden>Export results</button>
      <button id="batchPause" hidden>Pause after active runs</button>
      <button id="batchStop" hidden class="danger">Stop batch</button>
      <button id="batchResume" hidden>Resume pending</button>
      <button id="btnStartBatch" form="batchForm" class="primary">Start batch</button>`,
+      'batch',
     ),
     true,
+    'batchCard',
   );
+  const dock = $('batchDock'),
+    close = $('batchClose');
+  const policy = $('judgePolicy'),
+    archive = $('rememberHistory'),
+    list = $('historyList');
+  const stored = new Set();
+  const updateDock = () => {
+    dock.textContent = runner.controller
+      ? `Batch · ${bar.value} / ${bar.max} · Open`
+      : 'Batch results · Open';
+  };
+  function checkSnapshot() {
+    if (
+      !runner.configured ||
+      config.locked ||
+      originalDestination !== destination() ||
+      flowKey !== JSON.stringify(app.flow)
+    ) {
+      fields.disabled = test.disabled = start.disabled = resume.disabled = true;
+      info.textContent = 'The flow or connection changed. Close and reopen Batch to run again.';
+    }
+  }
+  runner.showBatch = () => {
+    if (app.busy || document.querySelector('dialog[open]')) return;
+    if (!runner.controller) checkSnapshot();
+    dock.hidden = true;
+    if (!modal.open) modal.showModal();
+  };
+  modal.onclose = () => {
+    if (modal.open) return;
+    if (runner.controller) {
+      updateDock();
+      dock.hidden = false;
+    } else {
+      runner.showBatch = null;
+      dock.hidden = true;
+    }
+  };
   const models = $('batchModels'),
     repeats = $('batchRepeats'),
     concurrency = $('batchConcurrency'),
@@ -131,21 +213,129 @@ export async function editBatch(runner) {
   const keep = $('keepProgress'),
     info = $('checkpointInfo');
   keep.checked = !!saved;
-  keep.disabled = !hash;
+  keep.disabled = archive.disabled = !hash;
+  try {
+    archive.checked = !!hash && localStorage.getItem('edge_save_scores') === 'yes';
+  } catch {
+    /* optional */
+  }
+  function refreshHistory() {
+    const selected = list.value;
+    list.replaceChildren();
+    const sorted = [...entries.values()].sort((a, b) => b.createdAt - a.createdAt);
+    for (const b of sorted) {
+      list.add(
+        new Option(
+          `${new Date(b.createdAt).toLocaleString()} · ${b.ids.join(', ')} × ${b.repeats}${stored.has(b.id) ? ' · Saved' : ''}${matches(b) ? '' : ' · Earlier version'}`,
+          b.id,
+        ),
+      );
+    }
+    if (entries.has(selected)) list.value = selected;
+    $('batchHistory').hidden = !entries.size;
+  }
+  function remember(batch) {
+    stamp(batch);
+    runner.batches.delete(batch.id);
+    runner.batches.set(batch.id, batch);
+    entries.set(batch.id, batch);
+    refreshHistory();
+    list.value = batch.id;
+  }
+  async function archiveBatch(batch) {
+    if (!archive.checked || !hash || !matches(batch)) return;
+    try {
+      await saveHistory(batch, hash, group);
+      if (!entries.has(batch.id)) return forgetHistory(batch.id);
+      stored.add(batch.id);
+      if (list.isConnected) refreshHistory();
+    } catch {
+      if (list.isConnected) info.textContent = 'Could not save history. Export a copy.';
+    }
+  }
+  archive.onchange = () => {
+    try {
+      localStorage.setItem('edge_save_scores', archive.checked ? 'yes' : 'no');
+    } catch {
+      /* optional */
+    }
+    if (previous && archive.checked) archiveBatch(previous);
+  };
+  if (hash && group)
+    historyEntries(group)
+      .then((rows) => {
+        if (!list.isConnected) return;
+        for (const row of rows) {
+          stored.add(row.id);
+          if (!entries.has(row.id)) entries.set(row.id, row);
+        }
+        refreshHistory();
+      })
+      .catch(() => {
+        if (list.isConnected && archive.checked) info.textContent = 'Device history unavailable.';
+      });
+  refreshHistory();
+  $('historyOpen').onclick = async () => {
+    if (runner.controller) return;
+    try {
+      const record = entries.get(list.value);
+      const opened = record.runs
+        ? record
+        : await readHistory(record.id, record.hash, matches(record) ? flowKey : null, config.baseUrl);
+      if (!list.isConnected || runner.controller) return;
+      previous = opened;
+      previous.flowId = flow.id;
+      previous.hash = record.hash;
+      $('batchOptions').open = !!previous.pending && matches(previous);
+      populate(previous);
+      report(previous);
+      bar.hidden = true;
+      checks.replaceChildren();
+      filter.hidden = true;
+      results.scrollIntoView({ block: 'nearest' });
+    } catch {
+      failure.textContent = 'Could not open this history entry.';
+    }
+  };
+  $('historyDelete').onclick = async () => {
+    const id = list.value;
+    if (!id || runner.controller || !confirm('Delete this batch from history?')) return;
+    try {
+      if (stored.has(id)) await forgetHistory(id);
+      if (saved?.id === id) {
+        sessionStorage.removeItem(checkpointKey);
+        saved = null;
+        keep.checked = false;
+      }
+      stored.delete(id);
+      runner.batches.delete(id);
+      entries.delete(id);
+      if (!list.isConnected) return;
+      if (previous?.id === id) {
+        previous = null;
+        results.replaceChildren();
+        failure.textContent = status.textContent = info.textContent = '';
+        resume.hidden = bar.hidden = exportBtn.hidden = $('batchHint').hidden = true;
+        exportBtn.onclick = null;
+      }
+      refreshHistory();
+    } catch {
+      failure.textContent = 'Could not delete this entry.';
+    }
+  };
   const explain = () => {
-    info.textContent =
-      storageError ||
-      (!hash
-        ? 'Reload recovery needs HTTPS or localhost.'
-        : keep.checked
-          ? 'One checkpoint per tab. Model IDs and scores only.'
-          : '');
+    info.textContent = storageError || (!hash ? 'Reload recovery needs HTTPS or localhost.' : '');
   };
   explain();
   keep.onchange = () => {
     try {
-      if (!keep.checked) sessionStorage.removeItem(checkpointKey);
-      else if (previous) saveCheckpoint(previous, hash);
+      if (!keep.checked) {
+        sessionStorage.removeItem(checkpointKey);
+        saved = null;
+      } else if (previous && matches(previous)) {
+        saveCheckpoint(previous, hash);
+        saved = previous;
+      }
       storageError = '';
     } catch {
       storageError = 'Browser storage unavailable. Export before reloading.';
@@ -157,11 +347,15 @@ export async function editBatch(runner) {
       .split('\n')
       .map((s) => s.trim())
       .filter(Boolean);
-  if (previous) {
-    models.value = previous.ids.join('\n');
-    repeats.value = previous.repeats;
-    concurrency.value = previous.concurrency;
-  } else models.value = config.model;
+  function populate(batch) {
+    models.value = batch.ids.join('\n');
+    models.setCustomValidity('');
+    repeats.value = batch.repeats;
+    concurrency.value = batch.concurrency;
+    if (policy) policy.value = batch.judgePolicy || 'stop';
+  }
+  if (previous) populate(previous);
+  else models.value = config.model;
 
   function validate() {
     if (!runner.configured) {
@@ -183,6 +377,7 @@ export async function editBatch(runner) {
       : '';
     resume.hidden =
       !previous?.pending ||
+      !matches(previous) ||
       previous.repeats !== Number(repeats.value) ||
       JSON.stringify(previous.ids) !== JSON.stringify(modelIds());
   }
@@ -198,16 +393,16 @@ export async function editBatch(runner) {
     e.preventDefault();
     e.returnValue = '';
   };
-  const cancel = (e) => {
-    if (runner.controller) e.preventDefault();
-  };
-  modal.addEventListener('cancel', cancel);
-  modal.addEventListener('close', () => modal.removeEventListener('cancel', cancel), { once: true });
   function begin(max, testing) {
     runner.controller = new AbortController();
     if (!testing) window.addEventListener('beforeunload', preventExit);
     pausing = false;
-    $('modalClose').disabled =
+    close.textContent = 'Minimize';
+    close.setAttribute('aria-label', 'Minimize batch');
+    $('btnModel').disabled =
+      $('btnRun').disabled =
+      $('historyOpen').disabled =
+      $('historyDelete').disabled =
       fields.disabled =
       test.disabled =
       start.hidden =
@@ -225,9 +420,21 @@ export async function editBatch(runner) {
   }
   function finish() {
     window.removeEventListener('beforeunload', preventExit);
-    $('modalClose').disabled = fields.disabled = test.disabled = start.hidden = false;
+    close.textContent = 'Close';
+    close.setAttribute('aria-label', 'Close batch');
+    $('btnModel').disabled =
+      $('btnRun').disabled =
+      $('historyOpen').disabled =
+      $('historyDelete').disabled =
+      fields.disabled =
+      test.disabled =
+      start.hidden =
+        false;
     pause.hidden = stop.hidden = true;
     runner.controller = null;
+    updateDock();
+    if (!modal.open) dock.hidden = false;
+    checkSnapshot();
     estimate();
   }
   pause.onclick = () => {
@@ -250,7 +457,10 @@ export async function editBatch(runner) {
         const row = document.createElement('p');
         checks.append(row);
         try {
-          const res = await new LLMClient({ ...config, model: id, timeoutMs: 60000 }).testModel(signal);
+          const res = await new LLMClient({ ...config, model: id, timeoutMs: 60000 }).testModel(
+            signal,
+            config.testTokens,
+          );
           passed.push(id);
           row.textContent = `${id} · text received in ${res.latencyMs} ms`;
         } catch (e) {
@@ -266,6 +476,7 @@ export async function editBatch(runner) {
           }
         }
         bar.value++;
+        updateDock();
       }
       status.textContent = `${signal.aborted || bar.value < bar.max ? 'Stopped' : 'Checked'} · ${passed.length} passed · ${bar.value} / ${ids.length} tested.`;
       filter.hidden = !passed.length || passed.length === ids.length;
@@ -288,12 +499,15 @@ export async function editBatch(runner) {
       `${reason} · ${summary.total} / ${total} runs · ${errors} errors` +
       (skipped ? ` · ${skipped} skipped` : '') +
       (batch.pending ? ` · ${batch.pending} pending` : '');
-    if (notice)
+    if (batch.judgePolicy && (notice || runs.some((r) => r.usage?.judgeRequests)))
       status.textContent +=
         ' · ' + runs.reduce((sum, r) => sum + (Number(r.usage?.judgeRequests) || 0), 0) + ' judge calls';
     failure.textContent = batch.failure || '';
-    if (batch.recovered)
-      info.textContent = 'Earlier runs contain metrics only. Resume sends requests only for unfinished jobs.';
+    if (fields.disabled) checkSnapshot();
+    else if (!matches(batch))
+      info.textContent = 'Earlier flow version · viewing results only. Start batch uses the current flow.';
+    else if (batch.recovered) info.textContent = 'Earlier runs contain metrics only.';
+    else if (!storageError && !fields.disabled) info.textContent = '';
     results.innerHTML = `<table><thead><tr><th>Model</th><th>Runs</th><th>Pass rate</th><th>Avg score</th><th>Retries</th><th>Errors</th><th>Avg time</th></tr></thead>
       <tbody>${summary.byModel
         .map((m) => {
@@ -309,21 +523,22 @@ export async function editBatch(runner) {
       row.textContent = `${label} · ${message}`;
       results.append(row);
     }
-    if (notice) showReviews(results, runs);
+    showReviews(results, runs);
     exportBtn.hidden = $('batchHint').hidden = false;
     exportBtn.onclick = () =>
       download(
         {
           summary,
           evaluated,
-          ...(notice
+          ...(notice && matches(batch)
             ? {
-                judgeSettings: app.flow.settings.judge || {},
-                judgeNodes: Object.values(app.flow.nodes)
+                judgeSettings: flow.settings.judge || {},
+                judgeNodes: Object.values(flow.nodes)
                   .filter((n) => n.judge)
                   .map((n) => ({ id: n.id, judge: n.judge })),
               }
             : {}),
+          judgePolicy: batch.judgePolicy,
           restoredMetricsOnly: !!batch.recovered,
           runs,
           issues,
@@ -333,7 +548,7 @@ export async function editBatch(runner) {
           models: batch.ids,
           repeats: batch.repeats,
         },
-        app.flow.name + ' results',
+        flow.name + ' results',
       );
     estimate();
   }
@@ -343,11 +558,13 @@ export async function editBatch(runner) {
   async function launch(continuing) {
     if (runner.controller || !$('batchForm').reportValidity()) return;
     const ids = validate();
-    if (!ids || !app.trusted()) return;
-    if (!continuing && previous?.pending && !confirm('Discard pending progress and start a new batch?'))
-      return;
+    if (!ids || (continuing && (!previous || !matches(previous))) || !app.trusted(flow, ids)) return;
     const count = Number(repeats.value),
       total = count * ids.length;
+    if (!Number.isSafeInteger(total)) {
+      failure.textContent = 'Enter a smaller number of runs.';
+      return;
+    }
     const parallel = Number(concurrency.value);
     const batch = continuing
       ? previous
@@ -357,10 +574,13 @@ export async function editBatch(runner) {
           total,
           baseUrl: config.baseUrl,
           flowKey,
+          flowId: flow.id,
           runs: [],
           issues: Object.create(null),
           blocked: new Set(),
         };
+    stamp(batch);
+    batch.judgePolicy = policy?.value || 'stop';
     batch.concurrency = parallel;
     batch.failure = '';
     batch.runs = batch.runs.filter(completed);
@@ -371,6 +591,7 @@ export async function editBatch(runner) {
       if (!keep.checked) return;
       try {
         saveCheckpoint(batch, hash);
+        saved = batch;
       } catch {
         keep.checked = false;
         try {
@@ -393,22 +614,25 @@ export async function editBatch(runner) {
       client: new LLMClient({ ...config, model: label, retries: 0 }),
     }));
     try {
-      await runBatch(structuredClone(app.flow), targets, {
+      await runBatch(flow, targets, {
+        retryJudge: batch.judgePolicy === 'retry',
         signal,
         allowExpr: true,
         repeats: count,
         concurrency: parallel,
         interleave: true,
-        stopScheduling: () => pausing || !!batch.failure,
+        stopScheduling: () => pausing || !!batch.failure || batch.blocked.size === ids.length,
         skipJob: (id, index) => done.has(jobId(id, index)) || batch.blocked.has(id),
         onRunComplete: (run) => {
           batch.runs.push(run);
-          if (['connection', 'judge'].includes(run.errorCode)) batch.failure = run.error;
+          if (run.errorCode === 'connection' || (run.errorCode === 'judge' && batch.judgePolicy === 'stop'))
+            batch.failure = run.error;
           else if (run.status === 'error') {
             batch.issues[run.model] = run.error;
             if (run.errorCode === 'model') batch.blocked.add(run.model);
           }
           if (completed(run)) bar.value++;
+          updateDock();
           if (performance.now() - lastSave > 1500) {
             checkpoint();
             lastSave = performance.now();
@@ -424,7 +648,9 @@ export async function editBatch(runner) {
       checkpoint();
       batch.reason = signal.aborted || batch.failure ? 'Stopped' : batch.pending ? 'Paused' : 'Complete';
       if (!batch.pending) bar.value = total;
-      runner.lastBatch = previous = batch;
+      previous = batch;
+      remember(batch);
+      archiveBatch(batch);
       finish();
       report(batch);
     }

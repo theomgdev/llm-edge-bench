@@ -1,5 +1,5 @@
 import { LLMClient, parsePairingCode, workerOrigin } from '../core/client.js';
-import { providers, baseProblem, isLocal, bridgeCommand, cloudTarget, routeFor } from './endpoints.js';
+import { providers, baseProblem, isLocal, isLan, bridgeCommand, cloudTarget, routeFor } from './endpoints.js';
 import { $, dialog, section, esc, icon } from './ui.js';
 import { clearCredentials, commitCredentials, prepareCredentials, scopeOf, unseal } from './credentials.js';
 
@@ -77,7 +77,7 @@ function connectionForm(config, localProxy, repair) {
         <details id="workerSetup">
           <summary>Set up a personal Worker</summary>
           <ol>
-            <li><button id="generateToken">Generate &amp; copy token</button> <span id="copyStatus" role="status"></span></li>
+            <li><button id="generateToken">Generate &amp; copy token</button> <button id="undoToken" hidden>Undo</button> <span id="copyStatus" role="status"></span></li>
             <li><a href="${deploy}" target="_blank" rel="noreferrer">Deploy to Cloudflare</a> or <a href="${source}" target="_blank" rel="noreferrer">view the source</a>. Set <code>WORKER_TOKEN</code> as a secret and <code>ALLOWED_ORIGIN</code> to <strong>${esc(location.origin)}</strong>.</li>
             <li>Paste your deployment URL above and check the Worker.</li>
           </ol>
@@ -98,11 +98,11 @@ function connectionForm(config, localProxy, repair) {
     </select>
     <small id="storageHint"></small>
     <div id="vaultFields" class="connection-note" hidden>
-      <label for="vaultPassword">New passphrase <small>12+ characters</small></label>
+      <label for="vaultPassword">New passphrase <small id="vaultStrength" role="status"></small></label>
       <input type="password" autocomplete="new-password" id="vaultPassword">
       <label for="vaultRepeat">Confirm passphrase</label>
       <input type="password" autocomplete="new-password" id="vaultRepeat">
-      <small>Keep a copy in your password manager. A lost passphrase cannot be recovered.</small>
+      <small>A lost passphrase cannot be recovered.</small>
     </div>
     <label for="modelInput">Model ID</label>
     <div class="row"><input id="modelInput" list="modelsDataList" required value="${esc(config.model)}" placeholder="Enter an ID or find models">
@@ -114,6 +114,11 @@ function connectionForm(config, localProxy, repair) {
       <button id="stopTest" hidden>Stop</button>
     </div>
     <p id="probeResult" role="status"></p>
+    <details><summary>Test options</summary>
+      <label for="testTokens">Output tokens per model test</label>
+      <input id="testTokens" type="number" min="1" placeholder="Provider default" value="${esc(config.testTokens)}">
+      <small>Also applies to Batch → Test models.</small>
+    </details>
     </div></div>
     </fieldset>
   </div>`;
@@ -179,7 +184,71 @@ export function editConnection(runner, repair) {
     if (config.locked) unlock.focus();
   };
   let pending;
-  let tokenOrigin = workerOrigin(worker.value);
+  const testTokens = $('testTokens');
+  const tokenLimit = () => (testTokens.value === '' ? null : testTokens.valueAsNumber);
+  function validLimit() {
+    testTokens.setCustomValidity(
+      testTokens.value && !Number.isSafeInteger(testTokens.valueAsNumber) ? 'Enter a whole number.' : '',
+    );
+    if (testTokens.validity.valid) return true;
+    testTokens.closest('details').open = true;
+    return testTokens.reportValidity();
+  }
+  testTokens.oninput = () => testTokens.setCustomValidity('');
+  const strength = () => {
+    const length = password.value.trim().length;
+    $('vaultStrength').textContent = !length
+      ? ''
+      : length < 8
+        ? 'Short · consider a longer phrase'
+        : length < 12
+          ? '8–11 characters'
+          : '12+ characters';
+  };
+  password.oninput = strength;
+  // A draft stays inside this dialog. Restore keys only for the exact API and route.
+  const drafts = new Map();
+  function destination() {
+    try {
+      const target = new URL(url.value.trim()).href.replace(/\/+$/, '');
+      const relay = route() === 'worker' ? workerOrigin(worker.value) : '';
+      if (route() === 'worker' && !relay) return null;
+      return JSON.stringify([target, route(), relay]);
+    } catch {
+      return null;
+    }
+  }
+  let activeTarget = destination();
+  let undoToken;
+  function resetUndo() {
+    undoToken = undefined;
+    $('undoToken').hidden = true;
+    $('copyStatus').textContent = '';
+  }
+  function changeTarget() {
+    const next = destination();
+    if (activeTarget !== next) {
+      if (activeTarget)
+        drafts.set(activeTarget, {
+          key: key.value,
+          code: code.value,
+          token: token.value,
+          storage: storage.value,
+        });
+      const draft = drafts.get(next);
+      key.value = draft?.key || '';
+      code.value = draft?.code || '';
+      token.value = draft?.token || (!activeTarget && route() === 'worker' ? token.value : '');
+      key.type = token.type = 'password';
+      $('btnToggleApiKey').textContent = 'Show';
+      storage.value = draft?.storage || 'memory';
+      password.value = repeat.value = '';
+      strength();
+      resetUndo();
+      activeTarget = next;
+    }
+    invalidate();
+  }
 
   function update() {
     const via = route();
@@ -187,7 +256,7 @@ export function editConnection(runner, repair) {
     const problem = baseProblem(url.value.trim(), via !== 'server');
     const endpoint = !problem && new URL(url.value.trim());
     const target = endpoint && endpoint.href.replace(/\/+$/, '');
-    const local = endpoint && isLocal(endpoint);
+    const local = endpoint && (isLocal(endpoint) || isLan(endpoint));
     const cloud = cloudTarget(endpoint);
     const preset = providers.find(([, base]) => base === target);
     const vault = storage.value === 'vault';
@@ -207,7 +276,12 @@ export function editConnection(runner, repair) {
           ? ' Pairing codes stay in memory.'
           : '');
     provider.value = preset?.[1] || '';
-    $('providerHint').textContent = problem || preset?.[2] || '';
+    $('providerHint').textContent =
+      problem ||
+      preset?.[2] ||
+      (endpoint && isLan(endpoint) && endpoint.protocol === 'http:'
+        ? 'Private network · HTTP. Use Local bridge if the browser blocks access.'
+        : '');
     $('providerHint').classList.toggle('error', !!problem);
     const missing = [];
     if (config.needsKey && !config.apiKey && !key.value.trim() && target === config.baseUrl)
@@ -255,6 +329,8 @@ export function editConnection(runner, repair) {
     'close',
     () => {
       pending?.abort();
+      drafts.clear();
+      undoToken = undefined;
       key.value = code.value = token.value = password.value = repeat.value = unlock.value = '';
     },
     { once: true },
@@ -278,24 +354,14 @@ export function editConnection(runner, repair) {
     }
     update();
   }
-  url.oninput = () => {
-    key.value = code.value = '';
-    storage.value = 'memory';
-    password.value = repeat.value = '';
-    invalidate();
-  };
+  url.oninput = changeTarget;
   provider.onchange = () => {
     url.value = provider.value;
     input.value = '';
     url.oninput();
     if (!url.value) url.focus();
   };
-  mode.onchange = () => {
-    if (route() === 'worker') key.value = '';
-    storage.value = 'memory';
-    password.value = repeat.value = '';
-    invalidate();
-  };
+  mode.onchange = changeTarget;
   $('useBridge').onclick = () => {
     mode.value = 'bridge';
     mode.onchange();
@@ -306,17 +372,10 @@ export function editConnection(runner, repair) {
     mode.onchange();
     worker.focus();
   };
-  worker.oninput = () => {
-    if (tokenOrigin && workerOrigin(worker.value) !== tokenOrigin) {
-      token.value = '';
-      $('copyStatus').textContent = '';
-    }
-    if (tokenOrigin) tokenOrigin = workerOrigin(worker.value);
-    key.value = '';
-    invalidate();
-  };
+  worker.oninput = changeTarget;
   storage.onchange = () => {
     password.value = repeat.value = '';
+    strength();
     update();
   };
   $('unlockVault').onclick = async () => {
@@ -369,8 +428,7 @@ export function editConnection(runner, repair) {
   };
   code.oninput = key.oninput = invalidate;
   token.oninput = () => {
-    tokenOrigin = workerOrigin(worker.value);
-    $('copyStatus').textContent = '';
+    resetUndo();
     invalidate();
   };
   $('btnToggleApiKey').onclick = (e) => {
@@ -378,19 +436,19 @@ export function editConnection(runner, repair) {
     e.currentTarget.textContent = key.type === 'password' ? 'Show' : 'Hide';
   };
   $('generateToken').onclick = async () => {
-    if (token.value && !confirm('Replace the token in this tab? Update WORKER_TOKEN in Cloudflare to match.'))
-      return;
+    undoToken ??= token.value;
+    $('undoToken').hidden = false;
     const generated = Array.from(crypto.getRandomValues(new Uint8Array(24)), (b) =>
       b.toString(16).padStart(2, '0'),
     ).join('');
     token.value = generated;
-    tokenOrigin = workerOrigin(worker.value);
     invalidate();
     const feedback = $('copyStatus');
     try {
       await navigator.clipboard.writeText(generated);
-      feedback.textContent = 'Copied and filled in. Save this token privately for future sessions.';
+      if (token.value === generated) feedback.textContent = 'Copied.';
     } catch {
+      if (token.value !== generated) return;
       token.type = 'text';
       token.focus();
       token.select();
@@ -399,6 +457,13 @@ export function editConnection(runner, repair) {
         token.type = 'password';
       };
     }
+  };
+
+  $('undoToken').onclick = () => {
+    token.value = undoToken ?? '';
+    resetUndo();
+    invalidate();
+    $('copyStatus').textContent = 'Previous value restored in this form.';
   };
 
   function valid(checkOnly = false) {
@@ -427,7 +492,6 @@ export function editConnection(runner, repair) {
           : 'Use the private Worker token, at least 24 characters.',
       );
       if (!worker.reportValidity() || !token.reportValidity()) return false;
-      tokenOrigin = workerOrigin(worker.value);
       if (!checkOnly && key.value.trim() === token.value.trim()) {
         key.setCustomValidity('Use a separate provider API key or leave this blank.');
         return key.reportValidity();
@@ -449,7 +513,7 @@ export function editConnection(runner, repair) {
     if (!valid(checkOnly)) return;
     if (kind === 'model') {
       input.value = input.value.trim();
-      if (!input.reportValidity()) return;
+      if (!input.reportValidity() || !validLimit()) return;
     }
     if (kind === 'access' || kind === 'model') clearProbe();
     else invalidate();
@@ -480,7 +544,7 @@ export function editConnection(runner, repair) {
         return;
       }
       if (kind === 'model') {
-        const result = await client.testModel(signal);
+        const result = await client.testModel(signal, tokenLimit());
         if (!signal.aborted)
           output.textContent = `Text received from ${result.model} in ${result.latencyMs} ms · ${result.usage.totalTokens || 'unreported'} tokens`;
         return;
@@ -540,19 +604,16 @@ export function editConnection(runner, repair) {
   save.onclick = async () => {
     if (busy || config.locked) return;
     input.value = input.value.trim();
-    if (!valid() || !input.reportValidity()) return;
-    const current = { ...settings(), model: input.value, storage: storage.value, route: mode.value };
+    if (!valid() || !input.reportValidity() || !validLimit()) return;
+    const current = {
+      ...settings(),
+      testTokens: tokenLimit(),
+      model: input.value,
+      storage: storage.value,
+      route: mode.value,
+    };
     if (storage.value === 'vault' && password.value !== repeat.value)
       return issue('Passphrases do not match.');
-    const hasKeys = !!(current.apiKey || current.workerToken);
-    const unencrypted = hasKeys && storage.value === 'device' && config.storage !== 'device';
-    const replacing =
-      config.storage !== 'memory' &&
-      (config.storage !== storage.value || scopeOf(config) !== scopeOf(current) || !hasKeys);
-    if (unencrypted || replacing) {
-      const action = replacing ? 'Replace saved credentials' : 'Save credentials';
-      if (!confirm(action + (unencrypted ? ' with unencrypted keys on this device?' : '?'))) return;
-    }
     busy = true;
     fields.disabled = save.disabled = true;
     warning.textContent = '';
@@ -571,7 +632,7 @@ export function editConnection(runner, repair) {
       }
       Object.assign(config, current, {
         needsKey: !!current.apiKey,
-        storage: prepared.record.storage,
+        storage: current.storage,
         vault: prepared.record.vault,
         locked: false,
       });

@@ -39,20 +39,26 @@ export function counts(batch) {
   return { skipped, pending: batch.total - skipped - finished.length };
 }
 
-export function saveCheckpoint(batch, hash) {
+export function snapshot(batch, hash) {
   const { ids, repeats, concurrency } = batch;
   const runs = batch.runs.filter(completed).map(compact);
-  sessionStorage.setItem(
-    checkpointKey,
-    JSON.stringify({ hash, ids, repeats, concurrency, runs, blocked: [...batch.blocked] }),
-  );
+  const { id, createdAt, judgePolicy } = batch;
+  return { id, createdAt, judgePolicy, hash, ids, repeats, concurrency, runs, blocked: [...batch.blocked] };
+}
+
+export function saveCheckpoint(batch, hash) {
+  sessionStorage.setItem(checkpointKey, JSON.stringify(snapshot(batch, hash)));
 }
 
 export function loadCheckpoint(hash, flowKey, baseUrl) {
   if (!hash) return null;
   const raw = sessionStorage.getItem(checkpointKey);
   if (!raw) return null;
-  const { hash: saved, ids, repeats, concurrency, runs, blocked } = JSON.parse(raw);
+  return restoreSnapshot(JSON.parse(raw), hash, flowKey, baseUrl);
+}
+
+export function restoreSnapshot(record, hash, flowKey, baseUrl) {
+  const { hash: saved, ids, repeats, concurrency, runs, blocked } = record;
   if (saved !== hash) return null;
   if (
     !Array.isArray(ids) ||
@@ -60,10 +66,10 @@ export function loadCheckpoint(hash, flowKey, baseUrl) {
     !ids.every((id) => typeof id === 'string' && id.trim()) ||
     !Number.isInteger(repeats) ||
     repeats < 1 ||
-    repeats > 1000 ||
-    !Number.isInteger(concurrency) ||
+    !Number.isSafeInteger(ids.length * repeats) ||
+    !Number.isSafeInteger(concurrency) ||
     concurrency < 1 ||
-    concurrency > 10 ||
+    concurrency > 256 ||
     !Array.isArray(runs) ||
     !Array.isArray(blocked) ||
     !blocked.every((id) => ids.includes(id))
@@ -92,6 +98,9 @@ export function loadCheckpoint(hash, flowKey, baseUrl) {
         : 'Error during the previous run.';
   }
   const batch = {
+    id: record.id,
+    createdAt: record.createdAt,
+    judgePolicy: record.judgePolicy,
     flowKey,
     baseUrl,
     ids,

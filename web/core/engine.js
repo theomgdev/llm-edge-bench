@@ -489,15 +489,27 @@ export async function runFlow(flow, client, opts = {}) {
         const messages = judgeMessages(s.judge, node, userContent, rawAnswer, prior);
         const params = {model};
         if (s.judge?.temperature != null) params.temperature = s.judge.temperature;
-        run.usage.judgeRequests = (run.usage.judgeRequests || 0) + 1;
-        run.usage.requests++;
-        const result = await withAbort((client.judge || client.chat).call(client, messages, params, signal), signal);
-        verdict.usage = result.usage;
-        verdict.latencyMs = result.latencyMs ?? Date.now() - start;
-        verdict.responseModel = result.model;
-        run.usage.judgeTokens = (run.usage.judgeTokens || 0) + (result.usage?.totalTokens || 0);
-        addUsage(run.usage, result.usage, false);
-        Object.assign(verdict, parseVerdict(result));
+        verdict.usage = { requests: 0, promptTokens: 0, completionTokens: 0, totalTokens: 0 };
+        for (;;) {
+          verdict.usage.requests++;
+          run.usage.judgeRequests = (run.usage.judgeRequests || 0) + 1;
+          run.usage.requests++;
+          try {
+            const result = await withAbort((client.judge || client.chat).call(client, messages, params, signal), signal);
+            addUsage(verdict.usage, result.usage, false);
+            verdict.latencyMs = Date.now() - start;
+            verdict.responseModel = result.model;
+            run.usage.judgeTokens = (run.usage.judgeTokens || 0) + (result.usage?.totalTokens || 0);
+            addUsage(run.usage, result.usage, false);
+            Object.assign(verdict, parseVerdict(result, s.judge?.format));
+            break;
+          } catch (error) {
+            if (!opts.retryJudge || verdict.usage.requests > 1 || stopped() || signal.aborted ||
+                error.code === 'connection' || (error.status && error.status < 500)) throw error;
+            verdict.retryReason = error.message;
+            messages[0].content += '\nReturn only valid JSON with score and reason.';
+          }
+        }
       };
 
       // test outgoing edges in order

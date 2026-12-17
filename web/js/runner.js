@@ -30,6 +30,7 @@ export class Runner {
       apiKey: '',
       workerToken: '',
       storage: 'memory',
+      testTokens: 64,
     };
     this.localProxy = document.querySelector('meta[name="local-proxy"]')?.content;
     this.config.proxy = this.localProxy;
@@ -61,7 +62,11 @@ export class Runner {
       this.model();
     };
     $('btnRun').onclick = () => this.launch(false);
-    $('btnBatchModal').onclick = () => this.launch(true);
+    this.batches = new Map();
+    $('btnBatchModal').onclick = $('batchDock').onclick = () => {
+      if (this.showBatch) return this.showBatch();
+      return this.launch(true);
+    };
     $('btnStop').onclick = () => this.controller?.abort();
   }
   async configure() {
@@ -87,12 +92,18 @@ export class Runner {
           baseUrl: saved.baseUrl,
           model: saved.model,
           needsKey: !!saved.needsKey,
+          testTokens:
+            saved.testTokens === null || (Number.isSafeInteger(saved.testTokens) && saved.testTokens > 0)
+              ? saved.testTokens
+              : 64,
           route,
           proxy: routeFor(route, this.localProxy) === 'server' ? this.localProxy : undefined,
           workerUrl: route === 'worker' ? saved.workerUrl : '',
         });
         try {
           restoreCredentials(this.config, saved);
+          if (saved.storage === 'memory' && ['session', 'device', 'vault'].includes(saved.preferredStorage))
+            this.config.storage = saved.preferredStorage;
         } catch {
           this.config.storage = 'memory';
           this.config.needsKey = true;
@@ -128,7 +139,7 @@ export class Runner {
   async launch(batch) {
     await this.ready;
     const app = this.app;
-    if (app.busy || $('modalCard').open) return;
+    if (app.busy || this.controller || document.querySelector('dialog[open]')) return;
     if (!validateFlow(app.flow).ok) return audit(app.flow);
     if (
       !this.configured ||

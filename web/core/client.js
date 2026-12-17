@@ -92,11 +92,12 @@ export class LLMClient {
     return this.#lookup('/models',signal,true);
   }
 
-  async testModel(signal) {
+  async testModel(signal, tokens = 64) {
+    if (tokens != null && (!Number.isSafeInteger(tokens) || tokens < 1)) throw new LLMError('Enter a positive token limit or leave it blank.');
     const probe = this.withModel(this.model);
     probe.retries=0;
     probe.params={};
-    const budget=/^https:\/\/api\.openai\.com\//i.test(this.baseUrl)?{max_completion_tokens:64}:{max_tokens:64};
+    const budget = tokens == null ? {} : /^https:\/\/api\.openai\.com\//i.test(this.baseUrl) ? {max_completion_tokens:tokens} : {max_tokens:tokens};
     const result=await probe.chat([{role:'user',content:'Reply only with OK.'}],budget,signal);
     if (!result.text.trim()) throw new LLMError('The model returned no text. Check its output budget and compatibility.');
     return result;

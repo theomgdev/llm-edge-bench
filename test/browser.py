@@ -238,10 +238,13 @@ def test(browser, url, base, static, screenshots):
     click("#btnStartBatch")
     assert ev("!document.querySelector('#batchModels').checkValidity()")
     page.fill("#batchModels", "demo\nbroken")
-    for value in ["0", "2.5", "1001"]:
+    for value in ["0", "2.5", "-1"]:
         page.fill("#batchRepeats", value)
         click("#btnStartBatch")
         assert ev("!document.querySelector('#batchRepeats').checkValidity()")
+    page.fill("#batchRepeats", "2500")
+    page.fill("#batchConcurrency", "24")
+    assert ev("document.querySelector('#batchForm').checkValidity()")
     page.fill("#batchRepeats", "2")
     click("#btnStartBatch")
     expect(loc("#batchResults tbody tr")).to_have_count(2)
@@ -254,7 +257,12 @@ def test(browser, url, base, static, screenshots):
     page.fill("#batchModels", "slow")
     click("#btnStartBatch")
     key("Escape")
+    expect(loc("#batchDock")).to_be_visible()
+    expect(loc("#btnRun")).to_be_disabled()
+    click("#btnFlowSettings")
     expect(loc("#modalCard")).to_be_visible()
+    key("Escape")
+    click("#batchDock")
     click("#batchStop")
     expect(loc("#batchStatus")).to_contain_text("Stopped")
     key("Escape")
@@ -488,6 +496,10 @@ def worker_test(browser, site, screenshots):
         page.screenshot(path=screenshots / "worker.png")
     page.set_viewport_size({"width": 320, "height": 680})
     click("#workerSetup summary")
+    click("#generateToken")
+    expect(loc("#workerToken")).not_to_have_value(token)
+    click("#undoToken")
+    expect(loc("#workerToken")).to_have_value(token)
     assert page.evaluate(
         "document.querySelector('.modal-body').scrollWidth <= document.querySelector('.modal-body').clientWidth + 1"
     )
@@ -530,6 +542,7 @@ def connection_test(browser, site, base, model, screenshots):
     click, fill, loc = page.click, page.fill, page.locator
     expect(loc(".bench-node")).to_have_count(5)
     click("#btnModel")
+    drafts = {}
     for name, endpoint in [
         ("Ollama", "http://127.0.0.1:11434/v1"),
         ("OpenAI", "https://api.openai.com/v1"),
@@ -537,9 +550,12 @@ def connection_test(browser, site, base, model, screenshots):
         ("Anthropic Claude", "https://api.anthropic.com/v1"),
         ("OmniRoute", "http://127.0.0.1:20128/v1"),
     ]:
-        fill("#apiKey", "previous-provider")
+        old = loc("#apiBaseUrl").input_value()
+        drafts[old] = "key-" + name
+        fill("#apiKey", drafts[old])
         page.select_option("#provider", label=name)
-        expect(loc("#apiKey")).to_have_value("")
+        expect(loc("#apiKey")).to_have_value(drafts.get(endpoint, ""))
+        assert loc("#apiKey").input_value() != drafts[old]
         expect(loc("#apiBaseUrl")).to_have_value(endpoint)
         expect(loc("#modelInput")).to_have_value("")
     fill("#apiBaseUrl", "http://localhost:11434/api/chat")
@@ -581,7 +597,7 @@ def connection_test(browser, site, base, model, screenshots):
     expect(loc("#batchFailure")).to_contain_text("CORS")
     expect(loc("#batchStatus")).to_contain_text("Stopped")
     assert len(model.calls) == 4
-    click("#modalClose")
+    click("#batchClose")
     click("#btnModel")
     page.select_option("#connectionMode", "bridge")
     expect(loc("#bridgeCommand")).to_have_text(f"node bridge.mjs {base} {site}")
@@ -656,6 +672,13 @@ def credential_test(browser, site, base, model, screenshots):
     click("#btnModel")
     fill("#apiBaseUrl", base)
     fill("#apiKey", "test-only")
+    fill("#apiBaseUrl", base + "/")
+    expect(loc("#apiKey")).to_have_value("test-only")
+    fill("#apiBaseUrl", "http://192.168.1.44:11434/v1")
+    expect(loc("#apiKey")).to_have_value("")
+    expect(loc("#providerHint")).to_contain_text("Private network")
+    fill("#apiBaseUrl", base)
+    expect(loc("#apiKey")).to_have_value("test-only")
     fill("#modelInput", "demo")
     click("#btnFetchModels")
     expect(loc("#discovery select option")).to_have_count(4)
@@ -692,7 +715,7 @@ def credential_test(browser, site, base, model, screenshots):
             fill("#vaultRepeat", "test passphrase abc")
         click("#saveConnection")
         expect(loc("#modalCard")).not_to_be_visible()
-        assert len(dialogs) == (0 if mode == "session" else 1), dialogs
+        assert not dialogs, dialogs
         saved = page.evaluate("JSON.stringify(localStorage)")
         assert ("test-only" in saved) == (mode == "device")
         assert "test passphrase" not in saved
@@ -750,12 +773,15 @@ def credential_test(browser, site, base, model, screenshots):
     assert "test-only" not in data and json.loads(data)["skipped"] == 6
     fill("#batchModels", "brief")
     fill("#batchRepeats", "2")
+    click("#batchOptions summary")
+    click("#rememberHistory")
     click("#keepProgress")
     model.calls.clear()
     click("#btnStartBatch")
     click("#batchPause")
     expect(loc("#batchStatus")).to_contain_text("Paused")
-    click("#modalClose")
+    expect(loc("#historyList option")).to_have_count(2)
+    click("#batchClose")
     checkpoint = page.evaluate("sessionStorage.edge_batch_checkpoint")
     assert (
         "test-only" not in checkpoint
@@ -769,9 +795,24 @@ def credential_test(browser, site, base, model, screenshots):
     expect(loc("#batchStatus")).to_contain_text("Complete")
     assert len(model.calls) == 4
     assert not dialogs, dialogs
+    click("#batchOptions summary")
     click("#keepProgress")
     assert not page.evaluate("sessionStorage.getItem('edge_batch_checkpoint')")
-    click("#modalClose")
+    click("#batchHistory summary")
+    expect(loc("#historyList option")).to_have_count(2)
+    page.select_option("#historyList", index=1)
+    click("#historyOpen")
+    expect(loc("#batchStatus")).to_contain_text("6 skipped")
+    expect(loc("#batchModels")).to_have_value("retired\nexhausted\ndenied\ndemo")
+    click("#batchClose")
+    fill("#flowNameInput", "Revised benchmark")
+    click("#btnBatchModal")
+    click("#batchHistory summary")
+    expect(loc("#historyList option")).to_have_count(2)
+    click("#historyOpen")
+    expect(loc("#checkpointInfo")).to_contain_text("Earlier flow version")
+    expect(loc("#batchResume")).to_be_hidden()
+    click("#batchClose")
     click("#btnModel")
     expect(loc("#apiKey")).to_have_value("test-only")
     other = page.context.new_page()
@@ -880,7 +921,7 @@ def judge_test(browser, site, base, model, screenshots):
     report = json.loads(download.value.path().read_text(encoding="utf-8"))
     assert report["runs"][0]["steps"][0]["judge"]["score"] == 85
     assert "test-only" not in str(report)
-    click("#modalClose")
+    click("#batchClose")
     fill("#judgeModel", "bad-judge")
     click("#btnBatchModal")
     fill("#batchConcurrency", "1")
@@ -889,6 +930,15 @@ def judge_test(browser, site, base, model, screenshots):
     expect(loc("#batchFailure")).to_contain_text("Expected JSON")
     expect(loc("#batchStatus")).to_contain_text("2 pending")
     assert len(model.reviews) == 4
+    click("#batchOptions summary")
+    page.select_option("#judgePolicy", "retry")
+    click("#batchResume")
+    expect(loc("#batchStatus")).to_contain_text("3 / 3 runs")
+    assert len(model.reviews) == 8
+    page.select_option("#judgePolicy", "skip")
+    click("#btnStartBatch")
+    expect(loc("#batchStatus")).to_contain_text("Complete · 3 / 3 runs")
+    assert len(model.reviews) == 11
     assert not errors, errors
     context.close()
     print(

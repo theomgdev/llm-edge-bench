@@ -1506,6 +1506,54 @@ th {
 #btnBatchModal {
   width: auto;
 }
+#batchDock {
+  position: fixed;
+  z-index: 20;
+  bottom: 58px;
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: 94vw;
+  box-shadow: 0 6px 20px #3325a634;
+  border-radius: 20px;
+}
+#batchCard .modal-body {
+  padding-top: 14px;
+}
+#batchHistory {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 0 12px 8px;
+  margin-bottom: 14px;
+}
+#batchHistory:not([open]) {
+  padding-bottom: 0;
+}
+#batchHistory .row {
+  flex-wrap: wrap;
+}
+#historyList {
+  flex: 1 1 200px;
+}
+#batchOptions {
+  border-top: 1px solid var(--line);
+  margin-bottom: 12px;
+}
+#batchOptions .check {
+  margin: 6px 0;
+}
+#batchCard .modal-footer {
+  gap: 6px;
+}
+#batchCard .modal-footer button {
+  padding-inline: 10px;
+}
+#batchEstimate {
+  margin-top: 0;
+  font-weight: 600;
+}
+#batchCard .judge-notice {
+  margin-top: 8px;
+}
 #modalCard .library-actions {
   flex-wrap: wrap;
 }

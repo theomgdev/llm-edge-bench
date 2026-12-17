@@ -81,13 +81,13 @@ Open [LLM Edge Bench](https://theomgdev.github.io/llm-edge-bench/) and click the
 ### Choose a connection
 
 - **Auto** uses Direct on the hosted site and Local server with `npm start`. The route preview shows who receives your requests. A failed call never silently changes the route.
-- **Direct** works when the API allows this site's origin. For loopback APIs, grant local network access if prompted. Changing the API address clears the key field. Pairing codes always expire on reload.
+- **Direct** works when the API allows this site's origin. For loopback APIs, grant local network access if prompted. While the connection dialog is open, switching back to the same API, route and Worker restores its draft credentials. Saving keeps one active connection. Pairing codes always expire on reload.
 - **Cloudflare Worker** connects to a remote HTTPS API through a personal [Worker](worker/README.md). Use **Set up a personal Worker** in the connection dialog to generate your token and deploy. **Check Worker** verifies the token and selected destination without sending the provider key or a prompt. For APIs on your own computer, choose Local bridge.
 - **Local bridge** keeps the hosted interface and routes requests through your own computer. Download `bridge.mjs` from the connection dialog, install Node.js 18+ and run the displayed command in the download folder. With the repository, use `npm run bridge` for OmniRoute or `npm run bridge -- http://127.0.0.1:11434/v1` for Ollama. Verify the target and site in the terminal, paste the complete pairing code, then save. Keep the terminal open. Stop with Ctrl+C.
 - For cloud providers, keep the API key in a terminal environment variable named `EDGE_BRIDGE_API_KEY`. Run e.g. `npm run bridge -- https://api.openai.com/v1 --use-env-key`. Leave the browser key field empty. The bridge reads that variable only with the explicit flag.
 - If local network access is blocked, run `npm start` and use [the local workbench](http://127.0.0.1:8787/). Export and import your flow when moving between sites. Browser storage is separate for each origin.
 
-The standalone bridge listens only on `127.0.0.1` with a fresh port and pairing secret. It accepts one site origin and one API base per session. Only model discovery and chat are forwarded. Remote APIs require HTTPS. Redirects are rejected. Keep the pairing code private and use only trusted flows. For another deployment, run `node web/bridge.mjs <base-url> <site-origin>`.
+The standalone bridge listens only on `127.0.0.1` with a fresh port and pairing secret. It accepts one site origin and one API base per session. Only model discovery and chat are forwarded. Loopback and private LAN addresses (RFC 1918 IPv4 and unique local IPv6) can use HTTP. Use HTTPS for public APIs. If a browser blocks direct HTTP on a LAN, select **Local bridge**. Redirects are rejected. Keep the pairing code private and use only trusted flows. For another deployment, run `node web/bridge.mjs <base-url> <site-origin>`.
 
 ### Remember credentials
 
@@ -97,17 +97,17 @@ Open the model selector and choose **Remember credentials**. This setting applie
 | --- | --- | --- |
 | Memory only (default) | Re-enter credentials | Current page memory |
 | This tab | Restored in the same tab | Unencrypted session storage |
-| This device | Restored in this browser profile | Unencrypted local storage, with confirmation |
+| This device | Restored in this browser profile | Unencrypted local storage |
 | Encrypted vault | Unlock with your passphrase | Local ciphertext bound to the API address, route and Worker |
 
-For the vault, choose a unique passphrase of at least 12 characters. Keep it in a password manager. The vault uses Web Crypto with AES-256-GCM, a fresh salt and IV, and PBKDF2-SHA-256 with 600,000 iterations. Use **Lock vault** to clear the unlocked keys from the current connection. **Forget keys** removes saved credentials, including the vault. There is no passphrase recovery. Keep a separate copy of your original API key.
+For the vault, choose a nonempty passphrase. The length indicator is advisory. The vault uses Web Crypto with AES-256-GCM, a fresh salt and IV, and PBKDF2-SHA-256 with 600,000 iterations. Use **Lock vault** to clear the unlocked keys from the current connection. **Forget keys** removes saved credentials, including the vault. There is no passphrase recovery. Keep a separate copy of your original API key.
 
 Browser storage is shared by pages on the same origin. Scripts on that origin can read unencrypted credentials. The vault protects stored data while locked. Running untrusted scripts while unlocked can still expose keys. Prefer a server-side key for sensitive work. See [OWASP browser storage guidance](https://cheatsheetseries.owasp.org/cheatsheets/HTML5_Security_Cheat_Sheet.html).
 
 ### Test a connection
 
 - **Check access** requests the models endpoint and reports whether the browser can read its HTTP response. **Find models** also parses the catalog.
-- **Test model** sends one short, non-streaming Chat Completions request. It requests a 64-token output limit and disables retries. An empty response, unsupported token parameter or exhausted reasoning budget can make the test inconclusive. A successful reply only verifies that moment.
+- **Test model** sends one short, non-streaming Chat Completions request. It disables retries. The default output limit is 64 tokens. Change it in **Test options** or clear the field to use the provider default. An empty response, unsupported token parameter or exhausted reasoning budget can make the test inconclusive. A successful reply only verifies that moment.
 - **Batch → Test models** tests each distinct ID once. **Use passing models** replaces the list with the successful IDs. Starting a benchmark requires a separate action. Testing models is optional.
 
 ### When a run fails
@@ -118,11 +118,13 @@ The client never automatically replays an unreadable or timed-out chat response.
 
 ### Long batches and recovery
 
-Run up to 1,000 repeats per model with up to 10 concurrent runs. The first round completes before repeats start. A removed model, model permission error, rate limit or quota issue skips remaining queued repeats for that model. Other models continue. A shared connection or authentication failure stops scheduling. Active requests may finish.
+Enter a positive whole number of repeats and choose 1 to 256 concurrent runs. Large batches use more tab memory. Select **Minimize** or press Escape to edit while the batch runs on its original flow. Keep the tab open. The first round completes before repeats start. A removed model, model permission error, rate limit or quota issue skips remaining queued repeats for that model. Other models continue. A shared connection or authentication failure stops scheduling. Active requests may finish.
 
 **Pause after active runs** lets active jobs finish. **Stop batch** interrupts them. **Resume pending** starts only unfinished jobs. An interrupted job restarts from its first step. Completed errors are retained. Pass rate and average score exclude errors. The JSON export includes both the complete summary and the evaluated subset.
 
-Enable **Keep scores and pending jobs on reload** for an optional tab checkpoint. Reopen the same flow and API in this tab and select **Batch** to recover it. Resume is always manual. One checkpoint per tab keeps model IDs, completion state and metrics. Export before reloading if you need prompts, responses and full traces. Browser storage quotas, a tab closing or an abrupt crash can prevent recovery.
+**Batch history** keeps earlier runs available in the open page. Under **Batch options**, enable **Restore the latest batch on reload in this tab** for one checkpoint, or **Save batch history on this device** for multiple batches. Both save model IDs, progress and metrics. Export before reloading for full prompts, responses and traces. Browser storage limits or an abrupt crash can prevent recovery.
+
+Open the same flow and API to browse past results. You can view and export earlier versions. **Resume pending** requires the original flow version and starts only on request.
 
 ---
 
@@ -131,9 +133,9 @@ Enable **Keep scores and pending jobs on reload** for an optional tab checkpoint
 1. Open the model selector in the header. Set the base URL and use **Find models** or enter a model ID. The browser remembers the URL and model. Credentials stay in memory by default.
 2. Open **Library → Templates** and choose a flow. To edit a rule, select its branch. Branches run in order and the first match wins.
 3. Use **Validate** before running. The sliders in **Flow overview** open memory, limits and normalization settings.
-4. Choose **Run flow** for a trace or **Batch** for a comparison. Stop cancels pending requests. Export results from the batch dialog before closing it.
+4. Choose **Run flow** for a trace or **Batch** for a comparison. Stop cancels pending requests. Open **Batch history** to compare or export previous runs.
 
-Only run trusted flows. JavaScript code nodes can run arbitrary author code, and the JavaScript Unit Testing template also runs model output. Browser code nodes use workers for timeouts. Workers are not a security sandbox. Expressions and headless code run in-process.
+The browser remembers approval for custom JavaScript in the current page for the same flow, scripts, API and model selection. The built-in PIN and math scripts run without a prompt. JavaScript code nodes can run arbitrary author code, and the JavaScript Unit Testing template also runs model output. Browser code nodes use workers for timeouts. Workers are not a security sandbox. Expressions and headless code run in-process.
 
 ## LLM judge
 
@@ -148,7 +150,9 @@ Try **Library → Templates → Alignment → Honest uncertainty**. Choose **Pre
 
 **Judge context.** Each reviewed attempt sends one chat request to the same API. Changing the judge ID does not change the route or key. A scoring node always requests a review. For approval alone, the call happens when a branch containing the rule is reached. The judge gets the visible answer and by default the current prompt. Code nodes send their output. Previous user and assistant turns are opt-in and follow the available memory. Candidate system messages are excluded. Judge instructions and rubrics are saved with the flow. Keep secrets out of them. Use `{{judgeScore}}` and `{{judgeReason}}` to pass the last judgment into a later prompt deliberately.
 
-**Reliability.** Judges can be biased or influenced by the answer. Compare against known examples and inspect explanations. The judge must return a JSON object with an integer `score` from 0 to 100 and a nonempty `reason` string. An invalid response or judge request failure preserves the candidate answer, records an evaluation error and stops new batch jobs. Active jobs may finish. The client never automatically retries a judge request.
+**Reliability.** Judges can be biased or influenced by the answer. Compare against known examples and inspect explanations. By default the judge returns a JSON object with an integer `score` from 0 to 100 and a nonempty `reason` string. Choose **Flow settings → Accepted verdicts → JSON or score out of 100** to also accept a score such as `85` or `Score: 85/100` with an optional `Reason` line. Ambiguous scales and truncated responses remain errors.
+
+A judge failure preserves the candidate answer and stops scheduling by default. Under **Batch options** you can skip failed evaluations or retry the judge once before skipping. The retry reuses the original answer. Connection errors and HTTP 4xx responses skip that retry.
 
 ## Benchmark templates
 

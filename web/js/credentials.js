@@ -29,7 +29,7 @@ async function derive(password, salt) {
 }
 
 export async function seal(secrets, password, scope) {
-  if (password.trim().length < 12) throw new Error('Choose a passphrase of at least 12 characters.');
+  if (!password.trim()) throw new Error('Enter a passphrase to encrypt the keys.');
   const salt = random(16),
     iv = random(12);
   const key = await derive(password, salt);
@@ -85,7 +85,7 @@ export function restoreCredentials(config, saved) {
 export async function prepareCredentials(config, previous, password) {
   const { baseUrl, model, route, workerUrl, apiKey, workerToken } = config;
   const storage = apiKey || workerToken ? config.storage : 'memory';
-  const record = { baseUrl, model, route, workerUrl, storage, needsKey: !!apiKey };
+  const record = { baseUrl, model, route, workerUrl, storage, testTokens: config.testTokens, preferredStorage: config.storage, needsKey: !!apiKey };
   const scope = scopeOf(config);
   const secrets = { apiKey, workerToken };
   let session;

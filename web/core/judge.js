@@ -28,6 +28,7 @@ export function checkJudge(j, error, active = true) {
   if (active && j.fixed && !String(j.model ?? '').trim()) error('Enter the judge model ID.');
   if (j.model && typeof j.model === 'string' && (!j.model.trim() || /[\r\n]/.test(j.model)))
     error('Enter a judge model ID or use the candidate.');
+  if (j.format != null && !['json', 'flexible'].includes(j.format)) error('Invalid judge format.');
   if (j.context != null && !['turn', 'answer', 'conversation'].includes(j.context))
     error('Invalid judge context.');
   if (j.points != null && (!Number.isFinite(j.points) || j.points < 0))
@@ -64,7 +65,7 @@ export function judgeMessages(settings, node, prompt, answer, prior) {
   ];
 }
 
-export function parseVerdict(response) {
+export function parseVerdict(response, format = 'json') {
   if (response.finishReason === 'length')
     throw new Error('Judge output was truncated. Try a different judge model.');
   const text = stripThinking(response.text).trim();
@@ -74,6 +75,23 @@ export function parseVerdict(response) {
     data = JSON.parse(fenced ? fenced[1] : text);
   } catch {
     /* report a single actionable format error */
+  }
+  if (format === 'flexible') {
+    // Never use an arbitrary number from prose or guess a scale.
+    const plain = /^(?:score\s*[:=]\s*)?(\d{1,3})(?:\s*\/\s*100)?(?:\s*\n\s*reason\s*:\s*([\s\S]+))?$/i.exec(
+      (fenced?.[1] ?? text).trim(),
+    );
+    const score = plain
+      ? Number(plain[1])
+      : typeof data?.score === 'string' && /^\d{1,3}$/.test(data.score)
+        ? Number(data.score)
+        : data?.score;
+    const reason = plain?.[2] ?? data?.reason;
+    if (Number.isInteger(score) && score >= 0 && score <= 100)
+      return {
+        score,
+        reason: typeof reason === 'string' && reason.trim() ? reason.trim() : 'No explanation supplied.',
+      };
   }
   if (
     !Number.isInteger(data?.score) ||

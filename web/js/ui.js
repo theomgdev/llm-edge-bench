@@ -44,16 +44,16 @@ export const esc = (s) =>
     .replaceAll('"', '&quot;');
 export const kind = (n) => (n.type === 'end' && ['pass', 'fail'].includes(n.outcome) ? n.outcome : n.type);
 export const glyph = (n) => `<span class="glyph ${kind(n)}">${icon(kind(n))}</span>`;
-export function section(title, body, footer = '') {
-  return `<div class="modal-header"><h2 id="dialogTitle">${esc(title)}</h2><button type="button" class="plain" id="modalClose" aria-label="Close dialog">${icon('close')}</button></div>
+export function section(title, body, footer = '', prefix = '') {
+  return `<div class="modal-header"><h2 id="${prefix ? prefix + 'Title' : 'dialogTitle'}">${esc(title)}</h2><button type="button" class="plain" id="${prefix ? prefix + 'Close' : 'modalClose'}" aria-label="Close dialog">${icon('close')}</button></div>
     <div class="modal-body">${body}</div>${footer ? `<div class="modal-footer">${footer}</div>` : ''}`;
 }
-export function dialog(html, wide = false) {
-  const modal = $('modalCard');
+export function dialog(html, wide = false, id = 'modalCard') {
+  const modal = $(id);
   modal.classList.toggle('wide', wide);
   modal.innerHTML = html;
   modal.scrollTop = 0;
-  $('modalClose').onclick = () => modal.close();
+  modal.querySelector('.modal-header button').onclick = () => modal.close();
   if (!modal.open) modal.showModal();
   return modal;
 }

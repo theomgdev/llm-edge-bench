@@ -1,4 +1,5 @@
-import { createNode, createEdge, validateFlow } from '../core/engine.js';
+import { scriptApproval } from './trust.js';
+import { createNode, createEdge } from '../core/engine.js';
 import { GraphView } from './graph.js';
 import { InspectorView, settings } from './inspector.js';
 import { ConsoleView } from './console-view.js';
@@ -13,6 +14,7 @@ class App {
   constructor() {
     icons();
     this.templates = getTemplates();
+    this.approve = scriptApproval(this.templates);
     this.console = new ConsoleView();
     this.inspector = new InspectorView(this);
     this.graph = new GraphView({
@@ -56,13 +58,8 @@ class App {
     delete flow.category;
     return flow;
   }
-  trusted() {
-    return (
-      !(validateFlow(this.flow).hasExpr || Object.values(this.flow.nodes).some((n) => n.type === 'code')) ||
-      confirm(
-        'This flow runs JavaScript and may execute model output. Only continue if you trust the flow and the model. Run JavaScript?',
-      )
-    );
+  trusted(flow = this.flow, models = [this.runner.config.model]) {
+    return this.approve(flow, models, this.runner.config.baseUrl, (message) => confirm(message));
   }
   panel(open = $('inspector').classList.contains('collapsed')) {
     $('inspector').classList.toggle('collapsed', !open);
@@ -259,7 +256,7 @@ class App {
       if (
         e.defaultPrevented ||
         e.isComposing ||
-        $('modalCard').open ||
+        document.querySelector('dialog[open]') ||
         e.altKey ||
         e.target.closest('input,textarea,select,[contenteditable]')
       )

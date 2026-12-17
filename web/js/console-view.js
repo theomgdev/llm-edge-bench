@@ -58,7 +58,7 @@ export class ConsoleView {
     $('pathChips').append(chip);
     if (step.type === 'prompt') this.requests++;
     if (step.judge) {
-      this.requests++;
+      this.requests += step.judge.usage?.requests || 1;
       this.tokens += step.judge.usage?.totalTokens || 0;
     }
     this.tokens += step.usage?.totalTokens || 0;

@@ -24,7 +24,14 @@ export const providers = [
 ];
 
 export function isLocal(url) {
-  return ['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname);
+  return ['localhost', '[::1]'].includes(url.hostname) || /^127\.\d+\.\d+\.\d+$/.test(url.hostname);
+}
+
+export function isLan(url) {
+  return (
+    /^(?:10\.\d+|192\.168|172\.(?:1[6-9]|2\d|3[01]))\.\d+\.\d+$/.test(url.hostname) ||
+    /^\[f[cd][0-9a-f]{2}:/.test(url.hostname)
+  );
 }
 
 export function baseProblem(value, hosted) {
@@ -36,8 +43,8 @@ export function baseProblem(value, hosted) {
   }
   if (!['https:', 'http:'].includes(url.protocol) || url.username || url.password || /[?#]/.test(url.href))
     return 'Use HTTP or HTTPS without credentials, query or fragment.';
-  if (hosted && url.protocol === 'http:' && !isLocal(url))
-    return 'Use HTTPS for remote APIs. For a private HTTP server, run the workbench locally with npm start.';
+  if (hosted && url.protocol === 'http:' && !isLocal(url) && !isLan(url))
+    return 'Use HTTPS for public APIs or the IP address of your LAN server.';
   const path = url.pathname.replace(/\/+$/, '');
   if (isLocal(url) && url.port === '11434' && ['', '/api', '/api/chat', '/api/generate'].includes(path))
     return 'For Ollama, use ' + url.origin + '/v1 and start the Ollama server.';
