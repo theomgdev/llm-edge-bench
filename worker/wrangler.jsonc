@@ -1,0 +1,8 @@
+{
+  "name": "llm-edge-bench-relay",
+  "main": "index.js",
+  "compatibility_date": "2026-07-01",
+  "workers_dev": true,
+  "observability": { "enabled": false },
+  "vars": { "ALLOWED_ORIGIN": "https://theomgdev.github.io" }
+}

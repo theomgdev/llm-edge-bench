@@ -69,13 +69,19 @@ Open [LLM Edge Bench](https://theomgdev.github.io/llm-edge-bench/) and click the
 | --- | --- | --- |
 | OmniRoute | `http://127.0.0.1:20128/v1` | Use the gateway key if required. A gateway can process anonymous requests while blocking the browser from reading the result. |
 | [Ollama](https://docs.ollama.com/api/openai-compatibility) | `http://127.0.0.1:11434/v1` | Start the server and choose an installed model. |
+| [LM Studio](https://lmstudio.ai/docs/developer/openai-compat) | `http://127.0.0.1:1234/v1` | Start the developer server and load a model. |
 | [OpenAI](https://platform.openai.com/docs/api-reference/chat/create) | `https://api.openai.com/v1` | Choose a model supporting Chat Completions. |
 | [Google Gemini](https://ai.google.dev/gemini-api/docs/openai) | `https://generativelanguage.googleapis.com/v1beta/openai` | Use the OpenAI compatibility route with a Gemini API key. |
 | [Anthropic Claude](https://platform.claude.com/docs/en/api/openai-sdk) | `https://api.anthropic.com/v1` | Use a workspace-scoped Developer API key. Accounts requiring extra workspace headers need a gateway. |
+| [OpenRouter](https://openrouter.ai/docs/quickstart) | `https://openrouter.ai/api/v1` | Use the full provider/model ID. |
+| [Groq](https://console.groq.com/docs/openai) | `https://api.groq.com/openai/v1` | Pick a hosted chat model. |
+| [DeepSeek](https://api-docs.deepseek.com/) | `https://api.deepseek.com` | Use a DeepSeek API key. |
 
 ### Choose a connection
 
-- **Direct from this browser** works when the API allows this site's origin. For loopback APIs, grant local network access if prompted. Changing the API address clears the key. Reloading clears keys and pairing codes.
+- **Auto** uses Direct on the hosted site and Local server with `npm start`. The route preview shows who receives your requests. A failed call never silently changes the route.
+- **Direct** works when the API allows this site's origin. For loopback APIs, grant local network access if prompted. Changing the API address clears the key. Reloading clears keys, Worker tokens and pairing codes.
+- **Cloudflare Worker** connects to a remote HTTPS API through a personal [Worker](worker/README.md). Use **Set up a personal Worker** in the connection dialog to generate your token and deploy. **Check Worker** verifies the token and selected destination without sending the provider key or a prompt. For APIs on your own computer, choose Local bridge.
 - **Local bridge** keeps the hosted interface and routes requests through your own computer. Download `bridge.mjs` from the connection dialog, install Node.js 18+ and run the displayed command in the download folder. With the repository, use `npm run bridge` for OmniRoute or `npm run bridge -- http://127.0.0.1:11434/v1` for Ollama. Verify the target and site in the terminal, paste the complete pairing code, then save. Keep the terminal open. Stop with Ctrl+C.
 - For cloud providers, keep the API key in a terminal environment variable named `EDGE_BRIDGE_API_KEY`. Run e.g. `npm run bridge -- https://api.openai.com/v1 --use-env-key`. Leave the browser key field empty. The bridge reads that variable only with the explicit flag.
 - If local network access is blocked, run `npm start` and use [the local workbench](http://127.0.0.1:8787/). Export and import your flow when moving between sites. Browser storage is separate for each origin.
@@ -162,7 +168,7 @@ npm run test:browser
 
 - [web/core](web/core) contains the shared graph engine, matchers, model client and code evaluation. [core](core) re-exports the same modules for existing Node imports.
 - [web/js](web/js) contains the graph, inspector, library, connection and run controls. [web/css](web/css) styles the editor.
-- [server.js](server.js) serves the workbench and local proxy. Publishing [web](web) serves the static version with direct access or a paired [local bridge](web/bridge.mjs).
+- [server.js](server.js) serves the workbench and local proxy. Publishing [web](web) serves the static version with direct access, a paired [local bridge](web/bridge.mjs) or a personal [Cloudflare Worker](worker).
 - [examples](examples) contains portable flows. Existing saved flows retain their previous evaluation rules. Copy a current template to opt into updated rules.
 
 ---

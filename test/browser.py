@@ -184,6 +184,10 @@ def test(browser, url, base, static, screenshots):
     print("  responsive layouts and touch", flush=True)
     click("#btnModel")
     expect(loc("#apiBaseUrl")).to_have_value(base)
+    expect(loc("#routePreview")).to_contain_text("Local server")
+    page.select_option("#connectionMode", "direct")
+    expect(loc("#routePreview")).not_to_contain_text("Local server")
+    page.select_option("#connectionMode", "auto")
     click("#btnToggleApiKey")
     expect(loc("#apiKey")).to_have_attribute("type", "text")
     click("#btnFetchModels")
@@ -402,6 +406,106 @@ def test(browser, url, base, static, screenshots):
     print("  storage failure and static site · no console errors", flush=True)
 
 
+def worker_test(browser, site, screenshots):
+    page = browser.new_page(viewport={"width": 1080, "height": 850})
+    page.set_default_timeout(6000)
+    errors, calls = [], []
+    page.on("pageerror", lambda err: errors.append(str(err)))
+    page.on("dialog", lambda dialog: dialog.accept())
+    token = "a" * 32
+    provider_key = "synthetic-key"
+
+    def respond(route):
+        req = route.request
+        assert req.url == "https://relay.example/api/llm"
+        if req.method == "OPTIONS":
+            route.fulfill(
+                status=204,
+                headers={
+                    "Access-Control-Allow-Origin": site,
+                    "Access-Control-Allow-Methods": "POST",
+                    "Access-Control-Allow-Headers": "content-type, x-edge-token",
+                },
+            )
+            return
+        assert req.headers["x-edge-token"] == token
+        data = req.post_data_json
+        calls.append(data["path"])
+        assert data["baseUrl"] == "https://api.openai.com/v1"
+        assert token not in req.post_data
+        if data["path"] == "/check":
+            assert "apiKey" not in data and "payload" not in data
+            response = {"service": "llm-edge-bench", "storedKey": False}
+        elif data["path"] == "/models":
+            assert data["apiKey"] == provider_key
+            response = {"data": [{"id": "demo"}]}
+        else:
+            assert data["apiKey"] == provider_key and data["payload"]["model"] == "demo"
+            prompt = data["payload"]["messages"][-1]["content"]
+            response = {
+                "choices": [
+                    {"message": {"content": "32" if "16 + 16" in prompt else "4"}}
+                ]
+            }
+        route.fulfill(json=response, headers={"Access-Control-Allow-Origin": site})
+
+    page.route("https://relay.example/**", respond)
+    page.goto(site)
+    click, fill, loc = page.click, page.fill, page.locator
+    expect(loc("#modelLabel")).to_have_text("Connect model")
+    click("#btnRun")
+    expect(loc("#connectionMode")).to_have_value("auto")
+    if screenshots:
+        page.screenshot(path=screenshots / "automatic.png")
+    page.select_option("#connectionMode", "worker")
+    expect(loc("#workerProblem")).to_contain_text("public HTTPS")
+    expect(loc("#workerUrl")).to_be_hidden()
+    page.select_option("#provider", label="OpenAI")
+    fill("#workerUrl", "https://relay.example/?token=test")
+    click("#checkWorker")
+    assert not calls
+    fill("#workerUrl", "https://relay.example/")
+    fill("#workerToken", token)
+    fill("#apiKey", provider_key)
+    click("#checkWorker")
+    expect(loc("#workerResult")).to_contain_text("Worker ready")
+    assert calls == ["/check"]
+    if screenshots:
+        page.screenshot(path=screenshots / "worker.png")
+    page.set_viewport_size({"width": 320, "height": 680})
+    click("#workerSetup summary")
+    assert page.evaluate(
+        "document.querySelector('.modal-body').scrollWidth <= document.querySelector('.modal-body').clientWidth + 1"
+    )
+    if screenshots:
+        page.screenshot(path=screenshots / "worker-mobile.png")
+    click("#workerSetup summary")
+    click("#btnFetchModels")
+    page.select_option("#discovery select", "demo")
+    click("#saveConnection")
+    click("#btnRun")
+    expect(loc("#runStatusText")).to_have_text("pass")
+    assert calls == ["/check", "/models", "/chat/completions", "/chat/completions"]
+    storage = page.evaluate("JSON.stringify(localStorage)")
+    assert token not in storage and provider_key not in storage
+    click("#btnModel")
+    fill("#workerUrl", "https://different.example")
+    expect(loc("#workerToken")).to_have_value("")
+    expect(loc("#apiKey")).to_have_value("")
+    click("#cancelConnection")
+    page.reload()
+    click("#btnRun")
+    expect(loc("#restoreNotice")).to_contain_text("Worker token")
+    expect(loc("#workerToken")).to_have_value("")
+    expect(loc("#apiKey")).to_have_value("")
+    assert len(calls) == 4 and not errors, errors
+    page.close()
+    print(
+        "  Worker routing, setup, validation, discovery, chat, secret isolation and reload passed",
+        flush=True,
+    )
+
+
 def connection_test(browser, site, base, model, screenshots):
     page = browser.new_page(viewport={"width": 1100, "height": 820})
     page.set_default_timeout(5500)
@@ -570,6 +674,9 @@ def main():
             for name in args.browsers:
                 print(name, flush=True)
                 browser = getattr(playwright, name).launch()
+                worker_test(
+                    browser, site, args.screenshots if name == "chromium" else None
+                )
                 connection_test(
                     browser,
                     site,

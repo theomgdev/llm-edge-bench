@@ -6,6 +6,7 @@ export const providers = [
     'http://127.0.0.1:11434/v1',
     'Start Ollama, then select an installed model. Local access usually works without a key.',
   ],
+  ['LM Studio', 'http://127.0.0.1:1234/v1', 'Start the local server in the Developer tab and load a model.'],
   ['OpenAI', 'https://api.openai.com/v1', 'Choose a model that supports Chat Completions.'],
   [
     'Google Gemini',
@@ -17,6 +18,9 @@ export const providers = [
     'https://api.anthropic.com/v1',
     'Use a Claude Developer API key with workspace access. Some native features are unavailable.',
   ],
+  ['OpenRouter', 'https://openrouter.ai/api/v1', 'Use your OpenRouter key and a provider/model ID.'],
+  ['Groq', 'https://api.groq.com/openai/v1', 'Choose a Groq-hosted chat model.'],
+  ['DeepSeek', 'https://api.deepseek.com', 'Use your DeepSeek API key and a chat model ID.'],
 ];
 
 export function isLocal(url) {
@@ -40,9 +44,21 @@ export function baseProblem(value, hosted) {
   if (/\/(chat\/completions|models|responses|messages|api\/chat)$/i.test(path))
     return 'Enter the base URL only. The workbench adds /models or /chat/completions.';
   const known = providers.find(([, base]) => url.origin === new URL(base).origin);
-  if (known && !isLocal(url) && path !== new URL(known[1]).pathname)
+  if (url.origin === 'https://api.deepseek.com' && path === '/v1') return '';
+  if (known && !isLocal(url) && path !== new URL(known[1]).pathname.replace(/\/+$/, ''))
     return `Use ${known[1]} for the ${known[0]} Chat Completions API.`;
   return '';
+}
+
+export function routeFor(mode, localProxy) {
+  if (mode === 'auto') return localProxy ? 'server' : 'direct';
+  return mode;
+}
+
+export function cloudTarget(url) {
+  if (!url || url.protocol !== 'https:') return false;
+  const host = url.hostname.replace(/\.$/, '');
+  return host.includes('.') && !/^(?:\d+\.){3}\d+$/.test(host) && !/\.(localhost|internal|local)$/.test(host);
 }
 
 export function bridgeCommand(target, origin) {

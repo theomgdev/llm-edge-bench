@@ -1,7 +1,8 @@
-import { LLMClient, parsePairingCode } from '../core/client.js';
+import { LLMClient } from '../core/client.js';
 import { runFlow, runBatch, summarize, validateFlow } from '../core/engine.js';
 import { $, dialog, section, esc, download } from './ui.js';
-import { providers, baseProblem, isLocal, bridgeCommand } from './endpoints.js';
+import { baseProblem, routeFor } from './endpoints.js';
+import { editConnection } from './connection.js';
 
 export function audit(flow) {
   const { errors, warnings } = validateFlow(flow);
@@ -22,7 +23,10 @@ export class Runner {
   constructor(app) {
     this.app = app;
     this.config = { baseUrl: 'http://127.0.0.1:20128/v1', model: 'agy/gemini-3.1-flash-lite', apiKey: '' };
-    this.config.proxy = document.querySelector('meta[name="local-proxy"]')?.content;
+    this.localProxy = document.querySelector('meta[name="local-proxy"]')?.content;
+    this.config.proxy = this.localProxy;
+    this.config.route = 'auto';
+    this.configured = !!this.localProxy;
     this.ready = this.configure();
     $('btnModel').onclick = async () => {
       await this.ready;
@@ -40,14 +44,26 @@ export class Runner {
       } catch {
         /* Optional preferences. */
       }
-      if (saved?.baseUrl && !baseProblem(saved.baseUrl, false) && saved.model)
+      if (saved?.baseUrl && !baseProblem(saved.baseUrl, false) && saved.model) {
+        const route = saved.route || (saved.bridge ? 'bridge' : 'auto');
+        if (
+          !['auto', 'direct', 'server', 'bridge', 'worker'].includes(route) ||
+          (route === 'server' && !this.localProxy)
+        ) {
+          this.configured = false;
+          this.label();
+          return;
+        }
+        this.configured = true;
         Object.assign(this.config, {
           baseUrl: saved.baseUrl,
           model: saved.model,
           needsKey: !!saved.needsKey,
-          bridge: !this.config.proxy && !!saved.bridge,
+          route,
+          proxy: routeFor(route, this.localProxy) === 'server' ? this.localProxy : undefined,
+          workerUrl: route === 'worker' ? saved.workerUrl : '',
         });
-      else if (this.config.proxy) {
+      } else if (this.config.proxy) {
         const data = await (await fetch('/api/config', { signal: AbortSignal.timeout(4000) })).json();
         if (data.serverBaseUrl) this.config.baseUrl = data.serverBaseUrl;
       }
@@ -57,221 +73,13 @@ export class Runner {
     this.label();
   }
   label() {
-    $('modelLabel').textContent = this.config.model;
-    $('btnModel').title = `${this.config.model} · ${this.config.baseUrl}`;
+    $('modelLabel').textContent = this.configured ? this.config.model : 'Connect model';
+    $('btnModel').title = this.configured
+      ? `${this.config.model} · ${this.config.baseUrl}`
+      : 'Choose a provider and model';
   }
   model(repair = false) {
-    const { baseUrl, apiKey, model, proxy } = this.config;
-    const modal = dialog(
-      section(
-        'Model connection',
-        `
-      ${proxy ? '<p>Local proxy · server keys apply only to the configured API.</p>' : ''}
-      <p id="restoreNotice" class="connection-note" hidden></p>
-      <label for="provider">Provider</label>
-      <select id="provider">
-        <option value="">Custom · OpenAI compatible</option>
-        ${providers.map(([name, base]) => `<option value="${esc(base)}">${esc(name)}</option>`).join('')}
-      </select>
-      <small id="providerHint"></small>
-      <label for="apiBaseUrl">OpenAI-compatible base URL</label>
-      <input id="apiBaseUrl" type="url" required value="${esc(baseUrl)}" spellcheck="false">
-      ${
-        proxy
-          ? ''
-          : `
-      <label for="connectionMode">Connection</label>
-      <select id="connectionMode">
-        <option value="direct">Direct from this browser</option>
-        <option value="bridge">Local bridge · for CORS issues</option>
-      </select>
-      <details id="corsHelp" class="connection-note" ${repair ? 'open' : ''}>
-        <summary>Troubleshoot browser access</summary>
-        <p>If you control the API, allow <strong>${esc(location.origin)}</strong>. Check that OPTIONS and POST both return <code>Access-Control-Allow-Origin</code>. A successful model list only tests GET.</p>
-        <p>If you cannot change CORS, choose Local bridge or run the workbench locally with <code>npm start</code>.</p>
-        <p id="localHelp">Check local network permission in your browser and try your gateway API key.</p>
-      </details>
-      <div id="bridgeHelp" class="connection-note" hidden>
-        <strong>Pair with your computer</strong>
-        <ol>
-          <li><a href="./bridge.mjs" download="bridge.mjs">Download bridge.mjs</a> and install <a href="https://nodejs.org/en/download" target="_blank" rel="noreferrer">Node.js 18+</a>.</li>
-          <li>In the download folder, run <code id="bridgeCommand"></code></li>
-          <li>Check the site and API shown in the terminal. Keep it open and paste the code below. Allow local network access if prompted.</li>
-        </ol>
-        <label for="pairingCode">Pairing code <small>Expires when the bridge stops</small></label>
-        <input id="pairingCode" type="password" autocomplete="off" spellcheck="false" placeholder="Paste the full code">
-      </div>`
-      }
-      <label for="apiKey">API key <small>Cleared on reload</small></label>
-      <div class="row"><input id="apiKey" type="password" autocomplete="off" spellcheck="false"><button id="btnToggleApiKey">Show</button></div>
-      <small id="keyState" role="status"></small>
-      <label for="modelInput">Model ID</label>
-      <div class="row"><input id="modelInput" list="modelsDataList" required value="${esc(model)}">
-      <datalist id="modelsDataList"></datalist><button id="btnFetchModels">Find models</button></div>
-      <p id="discovery" role="status"></p>`,
-        '<button id="saveConnection" class="primary">Save connection</button>',
-      ),
-    );
-    const key = $('apiKey'),
-      url = $('apiBaseUrl'),
-      input = $('modelInput'),
-      fetchBtn = $('btnFetchModels'),
-      status = $('discovery');
-    const mode = $('connectionMode'),
-      code = $('pairingCode'),
-      provider = $('provider');
-    const bridging = () => mode?.value === 'bridge';
-    key.value = apiKey;
-    if (mode) {
-      mode.value = this.config.bridge ? 'bridge' : 'direct';
-      code.value = this.config.bridgeCode || '';
-    }
-    const updateRoute = () => {
-      const problem = baseProblem(url.value.trim(), !proxy);
-      const endpoint = !problem && new URL(url.value.trim());
-      const target = endpoint && endpoint.href.replace(/\/+$/, '');
-      const preset = providers.find(([, base]) => base === target);
-      provider.value = preset?.[1] || '';
-      $('providerHint').textContent =
-        problem || preset?.[2] || 'Requires an OpenAI-compatible Chat Completions endpoint.';
-      $('providerHint').classList.toggle('error', !!problem);
-      const missing = [];
-      if (this.config.needsKey && !apiKey && target === baseUrl && !key.value.trim()) missing.push('API key');
-      if (this.config.bridge && bridging() && !code.value.trim()) missing.push('pairing code');
-      $('restoreNotice').hidden = !missing.length;
-      $('restoreNotice').textContent =
-        `Re-enter your ${missing.join(' and ')} to restore this connection. Secrets are cleared on reload.`;
-      if (!mode) return;
-      const local = endpoint && isLocal(endpoint);
-      $('keyState').textContent = key.value.trim()
-        ? 'A Bearer token will be sent to this API.'
-        : 'No API key will be sent from this tab.';
-      if (endpoint && !local && !key.value.trim())
-        $('keyState').textContent += bridging()
-          ? ' To keep keys out of the browser, set EDGE_BRIDGE_API_KEY in the terminal and append --use-env-key to the command.'
-          : ' Prefer Local bridge with a terminal key for hosted providers.';
-      $('bridgeHelp').hidden = !bridging();
-      $('corsHelp').hidden = bridging();
-      $('localHelp').hidden = !local;
-      if (!bridging()) return;
-      $('bridgeCommand').textContent =
-        (target && bridgeCommand(target, location.origin)) || 'Enter a valid base URL above.';
-    };
-    updateRoute();
-    let discovery;
-    modal.addEventListener(
-      'close',
-      () => {
-        discovery?.abort();
-        key.value = '';
-        if (code) code.value = '';
-      },
-      { once: true },
-    );
-    const invalidate = () => {
-      discovery?.abort();
-      $('modelsDataList').replaceChildren();
-      fetchBtn.disabled = false;
-      status.textContent = '';
-      status.classList.remove('error');
-      updateRoute();
-    };
-    url.oninput = () => {
-      key.value = '';
-      if (code) code.value = '';
-      invalidate();
-      url.setCustomValidity('');
-    };
-    provider.onchange = () => {
-      url.value = provider.value;
-      input.value = '';
-      url.oninput();
-      if (!url.value) url.focus();
-    };
-    key.oninput = invalidate;
-    if (mode) {
-      mode.onchange = code.oninput = () => {
-        code.setCustomValidity('');
-        url.setCustomValidity('');
-        invalidate();
-      };
-    }
-    $('btnToggleApiKey').onclick = (e) => {
-      key.type = key.type === 'password' ? 'text' : 'password';
-      e.currentTarget.textContent = key.type === 'password' ? 'Show' : 'Hide';
-    };
-    const valid = () => {
-      url.setCustomValidity(baseProblem(url.value.trim(), !proxy));
-      if (!url.reportValidity()) return false;
-      if (!bridging()) return true;
-      code.setCustomValidity(
-        parsePairingCode(code.value.trim()) ? '' : 'Paste the full pairing code from the terminal.',
-      );
-      return code.reportValidity();
-    };
-    const settings = () => ({
-      baseUrl: new URL(url.value.trim()).href.replace(/\/+$/, ''),
-      apiKey: key.value.trim(),
-      bridgeCode: bridging() ? code.value.trim() : '',
-      proxy,
-    });
-    fetchBtn.onclick = async () => {
-      if (!valid()) return;
-      invalidate();
-      discovery = new AbortController();
-      const { signal } = discovery;
-      fetchBtn.disabled = true;
-      status.textContent = 'Looking for models…';
-      try {
-        const models = await new LLMClient({
-          ...settings(),
-          timeoutMs: 15000,
-        }).listModels(signal);
-        if (signal.aborted) return;
-        $('modelsDataList').replaceChildren(...models.map((m) => new Option(m, m)));
-        status.textContent = models.length
-          ? 'Model list received. Chat access is still untested.'
-          : 'No models returned. Enter an ID manually.';
-        if (models.length) {
-          const select = document.createElement('select');
-          select.setAttribute('aria-label', 'Discovered models');
-          select.add(new Option(`${models.length} models found`, ''));
-          models.forEach((m) => select.add(new Option(m, m)));
-          select.onchange = () => {
-            if (select.value) input.value = select.value;
-          };
-          status.append(select);
-        }
-      } catch (e) {
-        if (!signal.aborted) {
-          status.classList.add('error');
-          status.textContent = e.message;
-          if (mode && !bridging() && e.code === 'connection' && !e.status) $('corsHelp').open = true;
-          status.scrollIntoView({ block: 'nearest' });
-        }
-      } finally {
-        if (!signal.aborted) fetchBtn.disabled = false;
-      }
-    };
-    $('saveConnection').onclick = () => {
-      input.value = input.value.trim();
-      if (!valid() || !input.reportValidity()) return;
-      const config = settings();
-      const values = {
-        baseUrl: config.baseUrl,
-        model: input.value,
-        needsKey: !!config.apiKey,
-        bridge: bridging(),
-      };
-      Object.assign(this.config, config, values);
-      try {
-        localStorage.setItem('edge_connection', JSON.stringify(values));
-      } catch {
-        /* Session only. */
-      }
-      this.label();
-      modal.close();
-    };
+    editConnection(this, repair);
   }
   async launch(batch) {
     await this.ready;
@@ -279,9 +87,11 @@ export class Runner {
     if (app.busy || $('modalCard').open) return;
     if (!validateFlow(app.flow).ok) return audit(app.flow);
     if (
+      !this.configured ||
       baseProblem(this.config.baseUrl, !this.config.proxy) ||
       (this.config.needsKey && !this.config.apiKey) ||
-      (this.config.bridge && !this.config.bridgeCode)
+      (this.config.route === 'bridge' && !this.config.bridgeCode) ||
+      (this.config.route === 'worker' && (!this.config.workerUrl || !this.config.workerToken))
     )
       return this.model();
     if (batch) return this.batch();

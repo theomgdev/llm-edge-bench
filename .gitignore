@@ -5,6 +5,11 @@ package-lock.json
 # Environment variables & secrets
 .env
 .env.*
+.dev.vars
+.dev.vars.*
+!.dev.vars.example
+.wrangler/
+__pycache__/
 !.env.example
 
 # Temporary and log files

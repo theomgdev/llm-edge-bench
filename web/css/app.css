@@ -970,6 +970,77 @@ dialog::backdrop {
   overflow: auto;
   overflow-wrap: anywhere;
 }
+.route-preview {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  color: #4434b6;
+  background: var(--soft);
+  border-radius: 8px;
+  margin: 12px 0 16px;
+  padding: 10px 12px;
+  font-size: 13px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.connection-form .row input {
+  flex: 1 1 110px;
+}
+.connection-credentials {
+  margin-top: 14px;
+}
+@media (min-width: 760px) {
+  dialog.wide #connectionBody {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-rows: auto 1fr;
+    column-gap: 20px;
+    align-items: start;
+  }
+  dialog.wide .connection-credentials {
+    grid-column: 1;
+  }
+  dialog.wide :is(#bridgeHelp, #workerHelp) {
+    grid-column: 2;
+    grid-row: 1 / 3;
+    margin: 0;
+    padding: 16px;
+  }
+  #workerFields .pair {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.connection-form .actions {
+  flex-wrap: wrap;
+}
+.connection-form .row small {
+  flex: 1;
+}
+.connection-form details:not(.connection-note) {
+  border-top: 1px solid var(--line);
+  padding-top: 10px;
+}
+.connection-form li + li {
+  margin-top: 6px;
+}
+#workerResult:not(:empty),
+#discovery:not(:empty) {
+  margin-top: 10px;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+#workerResult:not(.error) {
+  color: var(--green);
+}
+#generateToken {
+  display: inline-flex;
+  margin-bottom: 4px;
+}
+@media (max-width: 490px) {
+  .connection-form .pair {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
 .connection-note {
   background: #f5f5ff;
   padding: 10px 14px;

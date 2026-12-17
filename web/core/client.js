@@ -19,6 +19,14 @@ export function parsePairingCode(value) {
   return port <= 65535 ? port : null;
 }
 
+export function workerOrigin(value) {
+  try {
+    const u = new URL(value);
+    if (u.protocol === 'https:' && !u.username && !u.password && u.pathname === '/' && !/[?#]/.test(u.href)) return u.origin;
+  } catch { /* The form reports invalid addresses before sending. */ }
+  return '';
+}
+
 export class LLMClient {
   /**
    * @param {object} cfg
@@ -27,6 +35,8 @@ export class LLMClient {
    * @param {string} cfg.model
    * @param {string} [cfg.proxy]  optional proxy endpoint (browser uses '/api/llm')
    * @param {string} [cfg.bridgeCode]  per-session local pairing code
+   * @param {string} [cfg.workerUrl]  origin of a personal Cloudflare Worker
+   * @param {string} [cfg.workerToken]  per-session Worker access token
    * @param {object} [cfg.params] default sampling parameters
    * @param {number} [cfg.timeoutMs]
    * @param {number} [cfg.retries]
@@ -38,6 +48,14 @@ export class LLMClient {
     this.model = cfg.model || '';
     this.proxy = cfg.proxy || null;
     this.bridgeCode = cfg.bridgeCode || '';
+    this.workerUrl = cfg.workerUrl || '';
+    this.workerToken = cfg.workerToken || '';
+    if (this.workerUrl || this.workerToken) {
+      const origin = workerOrigin(this.workerUrl);
+      if (!origin || this.bridgeCode || !/^[\x21-\x7e]{24,}$/.test(this.workerToken))
+        throw new LLMError('Check your HTTPS Worker address and access token.', { code: 'connection' });
+      this.proxy = origin + '/api/llm';
+    }
     if (this.bridgeCode) {
       const port = parsePairingCode(this.bridgeCode);
       if (!port) throw new LLMError('Enter the pairing code from the terminal.', { code: 'bridge' });
@@ -56,8 +74,15 @@ export class LLMClient {
     return c;
   }
 
-  async listModels(signal) {
-    const { url, headers, body } = this.#prepare('/models', null);
+  async checkWorker(signal) {
+    if (!this.workerUrl) throw new LLMError('Choose Cloudflare Worker first.');
+    const data = await this.#lookup('/check', signal);
+    if (data?.service !== 'llm-edge-bench') throw new LLMError('Unexpected Worker response. Deploy the Edge Bench Worker.');
+    return data.storedKey === true;
+  }
+
+  async #lookup(path, signal) {
+    const { url, headers, body } = this.#prepare(path, null);
     const controller = new AbortController();
     const abort = () => controller.abort();
     signal?.throwIfAborted();
@@ -65,7 +90,7 @@ export class LLMClient {
     const timer = setTimeout(abort, this.timeoutMs);
     let res, text;
     try {
-      res = await fetch(url, { method: body ? 'POST' : 'GET', headers, body: body || undefined, signal: controller.signal, redirect: this.bridgeCode ? 'error' : 'follow' });
+      res = await fetch(url, { method: body ? 'POST' : 'GET', headers, body: body || undefined, signal: controller.signal, redirect: this.bridgeCode || this.workerUrl ? 'error' : 'follow' });
       text = await res.text();
     } catch (err) {
       signal?.throwIfAborted();
@@ -75,10 +100,14 @@ export class LLMClient {
       signal?.removeEventListener('abort', abort);
     }
     if (!res.ok) throw this.#httpError(res, text, false);
-    let data;
-    try { data = JSON.parse(text); } catch {
+    try { return JSON.parse(text); } catch {
+      if (path === '/check') throw new LLMError('Expected an Edge Bench Worker. Verify its address and deployment.');
       throw new LLMError('Expected a JSON model list. Check the base URL or enter a model ID manually.');
     }
+  }
+
+  async listModels(signal) {
+    const data = await this.#lookup('/models', signal);
     const arr = Array.isArray(data) ? data : data?.data || data?.models;
     if (!Array.isArray(arr)) throw new LLMError('Expected a model list. Check the base URL.');
     return [...new Set(arr.map(m => typeof m === 'string' ? m : m?.id || m?.name).filter(m => typeof m === 'string' && m.trim()).map(m => m.trim()))];
@@ -109,7 +138,7 @@ export class LLMClient {
       const timer = setTimeout(() => ctrl.abort(), this.timeoutMs);
       try {
         const { url, headers, body } = this.#prepare('/chat/completions', payload);
-        const res = await fetch(url, { method: 'POST', headers, body, signal: ctrl.signal, redirect: this.bridgeCode ? 'error' : 'follow' });
+        const res = await fetch(url, { method: 'POST', headers, body, signal: ctrl.signal, redirect: this.bridgeCode || this.workerUrl ? 'error' : 'follow' });
         const text = await res.text();
         clearTimeout(timer);
         if (!res.ok) {
@@ -175,13 +204,14 @@ export class LLMClient {
     const caution = chat ? ' The model may have run. Check its logs before retrying.' : '';
     let message;
     if (cause.name === 'AbortError') message = `Request timed out (${this.timeoutMs} ms).`;
+    else if (this.workerUrl) message = 'Worker unreachable. Check its URL and ALLOWED_ORIGIN, then use Check Worker.';
     else if (this.bridgeCode) message = 'Local bridge unreachable. Check the terminal, pairing code and local network permission.';
     else if (this.proxy) message = 'Local proxy unreachable. Check that npm start is still running.';
     else if (typeof window === 'undefined') message = `Network error: ${cause.message}`;
     else if (globalThis.navigator?.onLine === false) message = 'Browser reports offline. Check the connection and API server.';
     else {
       const key = this.apiKey ? '' : ' No API key was sent.';
-      message = `The browser could not read the response.${key} Check the API address and CORS, or try Local bridge.`;
+      message = `The browser could not read the response.${key} Check the API address and CORS, or change the connection method.`;
     }
     return new LLMError(message + caution, { code: 'connection', cause });
   }
@@ -189,6 +219,20 @@ export class LLMClient {
   #httpError(res, body, chat) {
     const status = res.status;
     const error = message => new LLMError(message, { status, code: 'connection' });
+    const issue = this.workerUrl && res.headers.get('X-Edge-Error');
+    if (issue) {
+      const hints = {
+        token: 'Worker token rejected. Use the WORKER_TOKEN secret from your deployment.',
+        setup: 'Configure WORKER_TOKEN and check API_BASE in Cloudflare.',
+        target: 'This provider is outside the Worker allowlist. Set API_BASE to the exact provider base URL.',
+        redirect: 'Worker blocked a redirect. Enter the final API address.',
+        'two-keys': 'This Worker holds a provider key. Clear the API key in this tab.',
+        key: 'Check the provider key for invalid characters.',
+        body: 'Check the request format and the 8 MiB Worker limit.',
+        upstream: 'Worker could not read the provider response. Check provider logs before retrying.',
+      };
+      return error(hints[issue] || 'Verify your Edge Bench Worker deployment.');
+    }
     if (this.bridgeCode && status === 409 && body.includes('paired API')) return error('Check that the base URL matches the bridge terminal.');
     if (status === 401 || status === 403)
       return error(`Access denied (HTTP ${status}). Check the API key and permissions.` + (this.bridgeCode && status === 403 ? ' Verify the pairing code too.' : ''));
@@ -206,16 +250,17 @@ export class LLMClient {
   #prepare(path, payload) {
     const headers = { 'content-type': 'application/json', ...this.headers };
     if (this.proxy) {
+      if (this.workerUrl) headers['x-edge-token'] = this.workerToken;
       if (this.bridgeCode) headers['x-edge-bridge'] = this.bridgeCode.split('.')[1];
       return {
         url: this.proxy,
         headers,
         body: JSON.stringify({
           baseUrl: this.baseUrl,
-          apiKey: this.apiKey || undefined,
+          apiKey: path === '/check' ? undefined : this.apiKey || undefined,
           path,
-          method: payload ? 'POST' : 'GET',
-          headers: this.headers,
+          method: path === '/check' ? 'CHECK' : payload ? 'POST' : 'GET',
+          headers: this.workerUrl ? undefined : this.headers,
           payload: payload || undefined,
         }),
       };
