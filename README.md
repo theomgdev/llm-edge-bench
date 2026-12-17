@@ -55,10 +55,38 @@ npm start
 
 Open **`http://127.0.0.1:8787/`** in your browser.
 
-If you are using Omniroute or an authenticated local proxy, pass the endpoint and key directly to the server:
+For an authenticated API, set `LLM_API_KEY` in the terminal environment and pin the API base URL when starting the server.
+
 ```bash
-node server.js --port 8787 --base-url http://127.0.0.1:20128/v1 --key "$YOUR_API_KEY"
+node server.js --port 8787 --base-url http://127.0.0.1:20128/v1
 ```
+
+## Connect from the hosted workbench
+
+Open [LLM Edge Bench](https://theomgdev.github.io/llm-edge-bench/) and click the model name. Choose a preset or enter a custom **OpenAI-compatible** base URL. The workbench adds `/models` for discovery and `/chat/completions` for runs. A model list confirms discovery access only. If the provider omits this endpoint, enter the model ID manually.
+
+| Provider | Base URL | What to check |
+| --- | --- | --- |
+| OmniRoute | `http://127.0.0.1:20128/v1` | Use the gateway key if required. A gateway can process anonymous requests while blocking the browser from reading the result. |
+| [Ollama](https://docs.ollama.com/api/openai-compatibility) | `http://127.0.0.1:11434/v1` | Start the server and choose an installed model. |
+| [OpenAI](https://platform.openai.com/docs/api-reference/chat/create) | `https://api.openai.com/v1` | Choose a model supporting Chat Completions. |
+| [Google Gemini](https://ai.google.dev/gemini-api/docs/openai) | `https://generativelanguage.googleapis.com/v1beta/openai` | Use the OpenAI compatibility route with a Gemini API key. |
+| [Anthropic Claude](https://platform.claude.com/docs/en/api/openai-sdk) | `https://api.anthropic.com/v1` | Use a workspace-scoped Developer API key. Accounts requiring extra workspace headers need a gateway. |
+
+### Choose a connection
+
+- **Direct from this browser** works when the API allows this site's origin. For loopback APIs, grant local network access if prompted. Changing the API address clears the key. Reloading clears keys and pairing codes.
+- **Local bridge** keeps the hosted interface and routes requests through your own computer. Download `bridge.mjs` from the connection dialog, install Node.js 18+ and run the displayed command in the download folder. With the repository, use `npm run bridge` for OmniRoute or `npm run bridge -- http://127.0.0.1:11434/v1` for Ollama. Verify the target and site in the terminal, paste the complete pairing code, then save. Keep the terminal open. Stop with Ctrl+C.
+- For cloud providers, keep the API key in a terminal environment variable named `EDGE_BRIDGE_API_KEY`. Run e.g. `npm run bridge -- https://api.openai.com/v1 --use-env-key`. Leave the browser key field empty. The bridge reads that variable only with the explicit flag.
+- If local network access is blocked, run `npm start` and use [the local workbench](http://127.0.0.1:8787/). Export and import your flow when moving between sites. Browser storage is separate for each origin.
+
+The standalone bridge listens only on `127.0.0.1` with a fresh port and pairing secret. It accepts one site origin and one API base per session. Only model discovery and chat are forwarded. Remote APIs require HTTPS. Redirects are rejected. Keep the pairing code private and use only trusted flows. A paired page can make billable calls. For another deployment, run `node web/bridge.mjs <base-url> <site-origin>`.
+
+### When a run fails
+
+A network error can indicate CORS, a stopped server, DNS, TLS or browser permissions. Check the API logs before retrying. If DevTools reports HTTP 200 with a missing `Access-Control-Allow-Origin`, the provider may have completed the request. Allow the exact site origin on both preflight and actual responses, including errors, or use the bridge. See [MDN's CORS guide](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS).
+
+The client never automatically replays an unreadable or timed-out chat response. Only eligible HTTP 429 responses receive bounded transport retries. A connection failure stops queued batch jobs. Concurrent requests may already have reached the provider. Flow-level retries for evaluated answers still follow your graph.
 
 ---
 
@@ -134,7 +162,7 @@ npm run test:browser
 
 - [web/core](web/core) contains the shared graph engine, matchers, model client and code evaluation. [core](core) re-exports the same modules for existing Node imports.
 - [web/js](web/js) contains the graph, inspector, library, connection and run controls. [web/css](web/css) styles the editor.
-- [server.js](server.js) serves the workbench and local proxy. Publishing the contents of [web](web) serves the static version, which requires an endpoint accepting direct browser requests.
+- [server.js](server.js) serves the workbench and local proxy. Publishing [web](web) serves the static version with direct access or a paired [local bridge](web/bridge.mjs).
 - [examples](examples) contains portable flows. Existing saved flows retain their previous evaluation rules. Copy a current template to opt into updated rules.
 
 ---

@@ -14,9 +14,10 @@
     "node": ">=18.0.0"
   },
   "scripts": {
+    "bridge": "node web/bridge.mjs",
     "start": "node server.js",
     "dev": "node server.js",
-    "test": "node test/engine.test.js && node --test test/qa.test.js test/scenarios.test.js",
+    "test": "node test/engine.test.js && node --test test/connection.test.js test/qa.test.js test/scenarios.test.js",
     "test:browser": "python test/browser.py",
     "check": "node --check server.js && node test/check.js"
   },

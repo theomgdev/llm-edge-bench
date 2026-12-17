@@ -13,7 +13,7 @@ from http.server import (
     ThreadingHTTPServer,
     SimpleHTTPRequestHandler,
 )
-from urllib.request import urlopen
+from urllib.request import Request, urlopen
 
 from playwright.sync_api import sync_playwright, expect
 
@@ -31,8 +31,20 @@ class Model(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
 
+    def do_OPTIONS(self):
+        self.send_response(204)
+        self.send_header("Access-Control-Allow-Origin", self.headers["Origin"])
+        self.send_header("Access-Control-Allow-Methods", "GET, POST")
+        self.send_header("Access-Control-Allow-Headers", "content-type, authorization")
+        self.end_headers()
+
     def reply(self, value):
         self.send_response(200)
+        # Reproduce an API that accepts preflight but omits CORS on anonymous 200s.
+        if self.headers.get("Authorization") == "Bearer test-only" and self.headers.get(
+            "Origin"
+        ):
+            self.send_header("Access-Control-Allow-Origin", self.headers["Origin"])
         self.send_header("Content-Type", "application/json")
         self.end_headers()
         try:
@@ -47,6 +59,7 @@ class Model(BaseHTTPRequestHandler):
 
     def do_POST(self):
         data = json.loads(self.rfile.read(int(self.headers["content-length"])))
+        self.server.calls.append(self.headers.get("Authorization"))
         model = data["model"]
         if model == "broken":
             self.reply({})
@@ -389,6 +402,123 @@ def test(browser, url, base, static, screenshots):
     print("  storage failure and static site · no console errors", flush=True)
 
 
+def connection_test(browser, site, base, model, screenshots):
+    page = browser.new_page(viewport={"width": 1100, "height": 820})
+    page.set_default_timeout(5500)
+    errors = []
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    page.on("dialog", lambda d: d.accept())
+    page.goto(site)
+    click, fill, loc = page.click, page.fill, page.locator
+    expect(loc(".bench-node")).to_have_count(5)
+    click("#btnModel")
+    for name, endpoint in [
+        ("Ollama", "http://127.0.0.1:11434/v1"),
+        ("OpenAI", "https://api.openai.com/v1"),
+        ("Google Gemini", "https://generativelanguage.googleapis.com/v1beta/openai"),
+        ("Anthropic Claude", "https://api.anthropic.com/v1"),
+        ("OmniRoute", "http://127.0.0.1:20128/v1"),
+    ]:
+        fill("#apiKey", "previous-provider")
+        page.select_option("#provider", label=name)
+        expect(loc("#apiKey")).to_have_value("")
+        expect(loc("#apiBaseUrl")).to_have_value(endpoint)
+        expect(loc("#modelInput")).to_have_value("")
+    fill("#apiBaseUrl", "http://localhost:11434/api/chat")
+    click("#btnFetchModels")
+    expect(loc("#providerHint")).to_contain_text("11434/v1")
+    fill("#apiBaseUrl", base)
+    fill("#modelInput", "demo")
+    click("#btnFetchModels")
+    expect(loc("#discovery")).to_contain_text("CORS")
+    expect(loc("#keyState")).to_contain_text("No API key")
+    click("#saveConnection")
+    model.calls.clear()
+    click("#btnRun")
+    expect(loc("#runStatusText")).to_have_text("error")
+    expect(loc("#consoleFeed")).to_contain_text("model may have run")
+    assert model.calls == [None], model.calls
+    if screenshots:
+        page.screenshot(path=screenshots / "cors.png")
+    click("text=Fix connection")
+    expect(loc("#corsHelp p").first).to_contain_text(site)
+    if screenshots:
+        page.screenshot(path=screenshots / "repair.png")
+    fill("#apiKey", "test-only")
+    click("#btnFetchModels")
+    expect(loc("#discovery select option")).to_have_count(4)
+    click("#saveConnection")
+    click("#btnRun")
+    expect(loc("#runStatusText")).to_have_text("pass")
+    assert model.calls[1:] == ["Bearer test-only"] * 2
+    assert "test-only" not in page.evaluate("JSON.stringify(localStorage)")
+    page.reload()
+    click("#btnRun")
+    expect(loc("#restoreNotice")).to_contain_text("API key")
+    expect(loc("#apiKey")).to_have_value("")
+    click("#saveConnection")
+    click("#btnBatchModal")
+    fill("#batchConcurrency", "1")
+    click("#btnStartBatch")
+    expect(loc("#batchFailure")).to_contain_text("CORS")
+    expect(loc("#batchStatus")).to_contain_text("Stopped")
+    assert len(model.calls) == 4
+    click("#modalClose")
+    click("#btnModel")
+    page.select_option("#connectionMode", "bridge")
+    expect(loc("#bridgeCommand")).to_have_text(f"node bridge.mjs {base} {site}")
+    with page.expect_download() as download:
+        click("#bridgeHelp a[download]")
+    assert (
+        Path(download.value.path()).read_bytes()
+        == (ROOT / "web/bridge.mjs").read_bytes()
+    )
+    bridge = subprocess.Popen(
+        ["node", "web/bridge.mjs", base, site],
+        cwd=ROOT,
+        stdout=subprocess.PIPE,
+        text=True,
+    )
+    try:
+        pairing = bridge.stdout.readline().strip().split()[-1]
+        page.set_viewport_size({"width": 360, "height": 760})
+        if screenshots:
+            page.screenshot(path=screenshots / "bridge.png")
+        assert page.evaluate(
+            "document.querySelector('.modal-body').scrollWidth <= document.querySelector('.modal-body').clientWidth + 1"
+        )
+        fill("#pairingCode", pairing)
+        click("#btnFetchModels")
+        expect(loc("#discovery select option")).to_have_count(4)
+        click("#saveConnection")
+        click("#btnRun")
+        expect(loc("#runStatusText")).to_have_text("pass")
+        assert model.calls[4:] == [None, None]
+        assert pairing not in page.evaluate("JSON.stringify(localStorage)")
+        page.reload()
+        click("#btnRun")
+        expect(loc("#restoreNotice")).to_contain_text("pairing code")
+        expect(loc("#pairingCode")).to_have_value("")
+        assert len(model.calls) == 6
+    finally:
+        bridge.terminate()
+        bridge.wait(timeout=5)
+        page.close()
+    if browser.browser_type.name == "webkit":
+        # WebKit also reports intentionally blocked CORS responses through pageerror.
+        for path in ["/models", "/chat/completions", "/chat/completions"]:
+            suffix = (
+                base.removeprefix("http:/") + path + " due to access control checks."
+            )
+            if errors and errors[0].endswith(suffix):
+                errors.pop(0)
+    assert not errors, errors
+    print(
+        "  CORS 200, single POST, direct key, batch stop, paired bridge and reload passed",
+        flush=True,
+    )
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument(
@@ -397,6 +527,7 @@ def main():
     parser.add_argument("--screenshots", type=Path)
     args = parser.parse_args()
     model, endpoint = serve(Model)
+    model.calls = []
     static, site = serve(Static)
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
@@ -408,6 +539,7 @@ def main():
         for k, v in os.environ.items()
         if k not in ("LLM_API_KEY", "OPENAI_API_KEY")
     }
+    env["LLM_API_KEY"] = "server-fixture"
     server = subprocess.Popen(
         ["node", "server.js", "--port", str(port), "--base-url", base],
         cwd=ROOT,
@@ -420,10 +552,31 @@ def main():
                 break
             except OSError:
                 time.sleep(0.05)
+        # A change of endpoint must never carry the previous provider's server key.
+        for target in [base, endpoint + "/another-api"]:
+            request = Request(
+                url + "/api/llm",
+                data=json.dumps(
+                    {
+                        "baseUrl": target,
+                        "payload": {"model": "demo", "messages": [{"content": "test"}]},
+                    }
+                ).encode(),
+                headers={"Content-Type": "application/json", "Origin": url},
+            )
+            urlopen(request, timeout=3).close()
+        assert model.calls == ["Bearer server-fixture", None]
         with sync_playwright() as playwright:
             for name in args.browsers:
                 print(name, flush=True)
                 browser = getattr(playwright, name).launch()
+                connection_test(
+                    browser,
+                    site,
+                    base,
+                    model,
+                    args.screenshots if name == "chromium" else None,
+                )
                 test(
                     browser,
                     url,

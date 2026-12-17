@@ -23,7 +23,8 @@ const args = parseArgs(process.argv.slice(2));
 const PORT = Number(args.port || process.env.PORT || 8787);
 const HOST = args.host || '127.0.0.1';
 const SERVER_KEY = args.key || process.env.LLM_API_KEY || process.env.OPENAI_API_KEY || '';
-const SERVER_BASE = args['base-url'] || process.env.LLM_BASE_URL || '';
+const SERVER_BASE = (args['base-url'] || process.env.LLM_BASE_URL ||
+  (args.key || process.env.LLM_API_KEY ? 'http://127.0.0.1:20128/v1' : process.env.OPENAI_API_KEY ? 'https://api.openai.com/v1' : '')).replace(/\/+$/, '');
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -56,6 +57,10 @@ const server = http.createServer(async (req, res) => {
 });
 
 async function handleProxy(req, res) {
+  if (req.headers.origin && req.headers.origin !== `http://${req.headers.host}`)
+    return json(res, 403, { error: 'Use the local workbench origin.' });
+  if (req.headers['content-type']?.split(';')[0] !== 'application/json')
+    return json(res, 415, { error: 'Expected JSON.' });
   let body;
   try {
     body = JSON.parse(await readBody(req, 8 * 1024 * 1024));
@@ -68,15 +73,15 @@ async function handleProxy(req, res) {
   if (!/^https?:\/\//i.test(baseUrl)) return json(res, 400, { error: 'baseUrl must be http or https' });
 
   const subPath = String(body.path || '/chat/completions');
-  if (!subPath.startsWith('/')) return json(res, 400, { error: 'path must start with /' });
+  if (!['/chat/completions', '/models'].includes(subPath)) return json(res, 400, { error: 'Unknown API route.' });
 
   const target = baseUrl + subPath;
   const headers = { 'content-type': 'application/json', accept: 'application/json' };
   for (const [k, v] of Object.entries(body.headers || {})) {
     if (typeof v === 'string' && /^[\w-]+$/.test(k)) headers[k.toLowerCase()] = v;
   }
-  // If the browser did not pass a key, fall back to server-configured key
-  const key = body.apiKey || SERVER_KEY;
+  // A provider switch must never relay the server credential to a new API.
+  const key = body.apiKey || (baseUrl === SERVER_BASE ? SERVER_KEY : '');
   if (key) headers.authorization = `Bearer ${key}`;
 
   const method = (body.method || (body.payload ? 'POST' : 'GET')).toUpperCase();
@@ -89,6 +94,7 @@ async function handleProxy(req, res) {
   try {
     const upstream = await fetch(target, {
       method,
+      redirect: 'error',
       headers,
       body: method === 'GET' ? undefined : JSON.stringify(body.payload ?? {}),
       signal: ctrl.signal,

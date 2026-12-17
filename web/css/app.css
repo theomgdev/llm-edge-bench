@@ -970,6 +970,36 @@ dialog::backdrop {
   overflow: auto;
   overflow-wrap: anywhere;
 }
+.connection-note {
+  background: #f5f5ff;
+  padding: 10px 14px;
+  border-radius: 8px;
+  margin: 10px 0;
+  font-size: 13px;
+}
+.connection-note :is(summary, a) {
+  color: var(--accent);
+  font-weight: 600;
+}
+.connection-note ol {
+  padding-left: 18px;
+  margin: 6px 0;
+}
+#bridgeCommand {
+  display: block;
+  padding: 6px;
+  background: white;
+  user-select: all;
+}
+#providerHint,
+#keyState {
+  display: block;
+  margin-top: 5px;
+  color: var(--muted);
+}
+#providerHint.error {
+  color: var(--danger);
+}
 .modal-body p:not(:empty) {
   margin: 10px 0;
 }

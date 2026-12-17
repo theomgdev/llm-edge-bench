@@ -450,7 +450,8 @@ export async function runFlow(flow, client, opts = {}) {
           run.steps.push(step);
           emit({ type: 'step:error', runId: run.id, nodeId: node.id, error: err.message, step: step.index, failedStep: step });
           run.status = 'error';
-          run.stopReason = `model error: ${err.message}`;
+          if (['connection', 'format'].includes(err.code)) run.errorCode = err.code;
+          run.stopReason = run.errorCode ? err.message : `model error: ${err.message}`;
           run.error = err.message;
           break;
         }

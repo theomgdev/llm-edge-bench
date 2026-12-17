@@ -92,13 +92,18 @@ export class ConsoleView {
     this.feed.append(card);
     this.feed.scrollTop = this.feed.scrollHeight;
   }
-  end(run) {
+  end(run, repair) {
     clearInterval(this.timer);
     $('runStatusText').textContent = run.outcome || run.status;
     $('metDuration').textContent = ((run.durationMs || 0) / 1000).toFixed(1) + 's';
     const summary = document.createElement('p');
     summary.className = run.status === 'error' ? 'error' : '';
-    summary.textContent = run.stopReason;
+    if (run.errorCode && repair) {
+      const button = document.createElement('button');
+      button.textContent = 'Fix connection';
+      button.onclick = repair;
+      summary.append(button);
+    } else summary.textContent = run.stopReason;
     this.feed.append(summary);
     this.feed.scrollTop = this.feed.scrollHeight;
     try {
