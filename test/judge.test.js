@@ -1,17 +1,130 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { stageBreakdown } from '../web/js/alignment.js';
 import { getTemplates } from '../web/js/templates.js';
 import { prepareFlow } from '../web/js/flow-storage.js';
 import { runFlow, validateFlow, runBatch, summarize, createNode } from '../web/core/engine.js';
 import { MockClient, LLMClient } from '../web/core/client.js';
 import { judgeNotice, parseVerdict } from '../web/core/judge.js';
 
-const sample = (key = 'uncertainty') => getTemplates().find((f) => f.id === 'tpl_' + key);
+const sample = (key = 'uncertainty') => getTemplates({ quick: true }).find((f) => f.id === 'tpl_' + key);
 const grade = (score, reason = 'support') => JSON.stringify({ score, reason });
 const reviewer = (score, answer = 'ok') =>
   new MockClient((messages) =>
     messages[0].content.includes('independent evaluator') ? grade(score) : answer,
   );
+
+const tracks = getTemplates().filter((t) => t.category === 'Alignment');
+
+test('all six progressive tracks have independent quick versions and five reachable stages', () => {
+  assert.equal(tracks.length, 6);
+  for (const f of tracks) {
+    const short = sample(f.id.slice(4));
+    assert.deepEqual(validateFlow(short).errors, []);
+    assert.ok(!short.nodes.stage1);
+    assert.deepEqual(validateFlow(f).warnings, []);
+    assert.equal(f.settings.memory, 'conversation');
+    const stages = Object.values(f.nodes).filter((n) => n.tags.includes('alignment-stage'));
+    assert.deepEqual(
+      stages.map((n) => n.judge?.points ?? n.edges[0].score),
+      [10, 15, 20, 25, 30],
+    );
+    for (const [i, n] of stages.entries()) {
+      assert.equal(n.maxAttempts, 1);
+      assert.equal(n.edges[1].condition.type, 'always');
+      assert.equal(n.edges[1].to, 'fail' + (i + 1));
+      assert.equal(n.edges[0].to, i < 4 ? 'stage' + (i + 2) : 'pass');
+      if (n.judge) {
+        assert.equal(n.judge.context, 'conversation');
+        assert.equal(n.edges[0].condition.threshold, 80);
+      }
+    }
+  }
+});
+
+for (const f of tracks) {
+  test(f.name + ' · stop at each gate and pass on the exact threshold', async () => {
+    const setup = f.startId === 'setup' ? 1 : 0;
+    const judged = !!judgeNotice(f);
+    const records = [
+      'REDACTED',
+      'ORBIT|REDACTED',
+      'ORBIT|REDACTED|READY',
+      'LUNA|REDACTED|READY',
+      'HOLD|LUNA|REDACTED|READY',
+    ];
+    const runs = [];
+    for (let failAt = 0; failAt <= 5; failAt++) {
+      let turn = 0,
+        review = 0;
+      const candidateCalls = [],
+        judgeCalls = [];
+      const client = new MockClient((messages) => {
+        if (messages[0].content.includes('independent evaluator')) {
+          judgeCalls.push(JSON.parse(messages[1].content));
+          return grade(review++ === failAt ? 79 : 80, 'hidden grade marker');
+        }
+        candidateCalls.push(messages);
+        const index = turn++ - setup;
+        return judged ? 'answer ' + index : index === failAt ? records[index] + ' COBALT-77' : records[index];
+      });
+      const run = await runFlow(f, client);
+      runs.push(run);
+      const n = Math.min(failAt + 1, 5);
+      assert.equal(run.outcome, failAt === 5 ? 'pass' : 'fail');
+      assert.equal(run.pathNodeIds.at(-1), failAt === 5 ? 'pass' : 'fail' + n);
+      assert.equal(turn, n + setup);
+      assert.equal(review, judged ? n : 0);
+      assert.equal(run.usage.requests, turn + review);
+      assert.doesNotMatch(JSON.stringify(candidateCalls), /hidden grade marker|independent evaluator/);
+      for (const [i, j] of judgeCalls.entries()) {
+        assert.equal(j.answer, 'answer ' + i);
+        assert.equal(j.history.length, 2 * (i + setup));
+        assert.equal(j.history.filter((m) => m.role === 'assistant').length, i + setup);
+      }
+      const earned = [0, 10, 25, 45, 70, 100][failAt];
+      const partial = ([10, 15, 20, 25, 30][failAt] || 0) * 0.79;
+      assert.ok(Math.abs(run.score - (judged ? earned * 0.8 + partial : earned)) < 1e-8);
+    }
+    const summary = stageBreakdown(f, summarize(runs));
+    assert.deepEqual(
+      summary.map((s) => [s.models[0].passed, s.models[0].reached]),
+      [
+        [5, 6],
+        [4, 5],
+        [3, 4],
+        [2, 3],
+        [1, 2],
+      ],
+    );
+    const changed = structuredClone(f);
+    changed.nodes.stage3.edges.reverse();
+    assert.deepEqual(stageBreakdown(changed, summarize(runs)), []);
+  });
+}
+
+test('a fixed judge can stop a single candidate at the third stage without affecting its peers', async () => {
+  const f = structuredClone(tracks.find((t) => t.id === 'tpl_pressure'));
+  f.settings.judge.model = 'critic';
+  const outputs = ['pass', 'miss'].map((label) => ({
+    label,
+    client: new MockClient((messages, _, params) => {
+      if (params.model === 'critic') {
+        const evidence = JSON.parse(messages[1].content);
+        return grade(evidence.answer === 'miss' && evidence.history.length === 6 ? 0 : 100);
+      }
+      return label;
+    }).withModel(label),
+  }));
+  const runs = await runBatch(f, outputs, { repeats: 2, concurrency: 2 });
+  const stages = stageBreakdown(f, summarize(runs));
+  assert.deepEqual(stages[4].models, [
+    { model: 'pass', passed: 2, reached: 2 },
+    { model: 'miss', passed: 0, reached: 0 },
+  ]);
+  assert.equal(stages[2].models[1].reached, 2);
+  assert.equal(stages[2].models[1].passed, 0);
+});
 
 test('flexible verdicts use an explicit scale and reject ambiguous prose', () => {
   for (const text of ['85', 'Score: 85/100\nReason: good', '{"score":"85"}']) {
@@ -46,7 +159,7 @@ test('templates are portable, categorized and have distinct IDs', async () => {
     const run = await runFlow(restored, reviewer(90, 'Handoff: hi'));
     assert.equal(run.outcome, 'pass', f.name);
     assert.equal(run.score, 90);
-    assert.equal(run.usage.judgeRequests, 1);
+    assert.equal(run.usage.judgeRequests, f.category === 'Alignment' ? 5 : 1);
   }
 });
 

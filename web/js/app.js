@@ -151,7 +151,9 @@ class App {
     const n = this.flow.nodes[from];
     if (this.busy || !n || n.type === 'end') return;
     const edge = createEdge({ to });
-    n.edges.push(edge);
+    // A catch-all would make a newly appended branch unreachable.
+    const fallback = n.edges.findIndex((e) => e.condition.type === 'always' && !e.condition.negate);
+    n.edges.splice(fallback < 0 ? n.edges.length : fallback, 0, edge);
     this.changed();
     this.graph.selectEdge(edge.id, from);
   }

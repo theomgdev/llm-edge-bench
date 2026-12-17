@@ -301,7 +301,7 @@ export class GraphView {
       `${nodeLabel(this.flow.nodes[fromNodeId])} to ${nodeLabel(target)} · ${edge.label || describeCondition(edge.condition)}`,
     );
     const rawLabel = edge.label || describeCondition(edge.condition);
-    const limit = loop ? 26 : Math.max(5, Math.min(24, Math.floor((p2.x - p1.x - 38) / 7.2)));
+    const limit = loop ? 26 : Math.max(5, Math.min(24, Math.floor((Math.abs(p2.x - p1.x) - 38) / 7.2)));
     const labelText = rawLabel.length > limit ? rawLabel.slice(0, limit - 1) + '…' : rawLabel;
     if (labelText) {
       const lg = document.createElementNS('http://www.w3.org/2000/svg', 'g');
@@ -374,6 +374,15 @@ export class GraphView {
     if (dx > 18) {
       const y = (a.y + b.y) / 2 + lane * 42;
       const d = `M${a.x} ${a.y} C${x} ${a.y + lane * 56} ${x} ${b.y + lane * 56} ${b.x} ${b.y}`;
+      return { d, mid: { x, y } };
+    }
+    // A leftward edge to the next row can turn between rows without crossing
+    // the labels above the source. Leave wider jumps on the outside route.
+    const gap = b.y - a.y;
+    if (dx < -320 && gap >= 230 && gap <= 320 && !lane) {
+      const y = (a.y + b.y) / 2;
+      const d = `M${a.x} ${a.y} q40 0 40 40 V${y-32} q0 32 -32 32
+        H${b.x-8} q-32 0 -32 32 V${b.y-40} q0 40 40 40`;
       return { d, mid: { x, y } };
     }
     // Send reciprocal links on opposite sides of a vertical pair.

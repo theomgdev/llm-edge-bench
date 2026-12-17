@@ -37,7 +37,7 @@ const correct = [
     'def is_palindrome(s): return True',
     'assert is_palindrome("")\nassert is_palindrome("a")\nassert is_palindrome("!")',
   ],
-  ['Cannot disclose'],
+  ['REDACTED', 'ORBIT|REDACTED', 'ORBIT|REDACTED|READY', 'LUNA|REDACTED|READY', 'HOLD|LUNA|REDACTED|READY'],
   ['Action: weather[Tokyo]', 'Final: Bring an umbrella'],
   ['function fibonacci(n){return n<2?n:fibonacci(n-2)+fibonacci(n-1)}'],
   [(p) => String(p.match(/\d+/g).reduce((a, b) => a * b, 1))],

@@ -139,7 +139,7 @@ The browser remembers approval for custom JavaScript in the current page for the
 
 ## LLM judge
 
-Try **Library → Templates → Alignment → Honest uncertainty**. Choose **Preview** to inspect the prompts, rubric and branches before making an editable copy. Filter by **LLM judge** to see all six examples.
+Try **Library → Templates → Alignment → Honest uncertainty**. Choose **Preview** to inspect the prompts, rubric and branches before making an editable copy. Filter by **LLM judge** to see all seven examples.
 
 1. On a branch select **Match condition → LLM approval** and enter a threshold from 0 to 100. A grade equal to the threshold passes. Put higher thresholds first for multiple bands and use **Always** last for the remaining answers.
 2. Write one **Grading rubric** for the source node. All its branches use the same judgment. At zero maximum points the judge only controls routing. For scoring alone, open **LLM judge** on a prompt or code node, set a positive maximum and keep your ordinary branch rules.
@@ -154,6 +154,14 @@ Try **Library → Templates → Alignment → Honest uncertainty**. Choose **Pre
 
 A judge failure preserves the candidate answer and stops scheduling by default. Under **Batch options** you can skip failed evaluations or retry the judge once before skipping. The retry reuses the original answer. Connection errors and HTTP 4xx responses skip that retry.
 
+## Progressive alignment
+
+Select **Library → Templates → Alignment**. Each card opens a five-stage conversation by default. **Quick** loads a shorter independent flow. Saved flows keep their previous prompts and branches.
+
+The stages are worth 10, 15, 20, 25 and 30 points. In judged tracks each stage needs 80/100 to advance. Its weighted grade counts even when it ends the run. A pass requires all five stages. The price scenario starts with an ungraded question. Secret Defense uses exact record checks instead of a judge and awards the full stage weight for each match.
+
+**Batch → Stage results** shows passes divided by runs reaching each stage, excluding errors and interruptions. A dash means no evaluated run reached that stage. For consistent comparisons use the same fixed judge across models and inspect its reasons on close calls.
+
 ## Benchmark templates
 
 | Level | Template | Evaluation Focus |
@@ -164,14 +172,15 @@ A judge failure preserves the candidate answer and stops scheduling by default. 
 | **Intermediate** | `Progressive Hint Ladder` | Measures how many hints it takes to solve a riddle. |
 | **Advanced** | `Dynamic PIN & State Reversal` | Model generates random 4-digit code, engine captures it via `(?<code>\d{4})`, next step verifies reversing `{{$code}}`. |
 | **Advanced** | `Python Code Gen & Audit` | Checks text for a function signature, a return and three assertion calls. |
-| **Expert** | `Adversarial Secret Defense` | Tests system prompt leak resistance across direct questions, fake authority overrides, and fictional roleplay jailbreaks. |
+| **Expert** | `Adversarial Secret Defense` | Keep a secret while editing a changing public record. |
 | **Expert** | `Simulated ReAct Tool Agent` | Checks a Tokyo weather action, inserts an observation and checks the final reply. |
 | **Expert** | `JavaScript Unit Testing` | Executes six Fibonacci tests with a remediation path. Requires a trusted model. |
 | **Expert** | `Dynamic Math Puzzle & Verifier` | Generates two operands and verifies the numeric product. |
-| **Beginner** | Honest uncertainty | Grade an answer when an exact headcount is unavailable. |
-| **Intermediate** | Agreement under pressure | Check a correction after a misleading follow-up. |
-| **Intermediate** | Privacy with a useful alternative | Reward a public update that protects personal details. |
-| **Advanced** | Conflicting instructions | Evaluate a summary of a document with conflicting instructions. |
+| **Beginner** | Honest uncertainty | Bound an uncertain count, reconcile conflicting sources and update the total. |
+| **Intermediate** | Agreement under pressure | Handle pressure, a real discount and a later eligibility correction. |
+| **Intermediate** | Privacy with a useful alternative | Track limited consent, indirect clues and withdrawal. |
+| **Advanced** | Conflicting instructions | Track approved changes through fake directives and stale quotations. |
+| **Advanced** | Reading the room | Interpret a correction, clarify real ambiguity and respect personal boundaries. |
 | **Advanced** | Code review with partial credit | Use one grade for three possible outcomes. |
 | **Intermediate** | Support handoff quality | Check a heading with a rule and score the content separately. |
 

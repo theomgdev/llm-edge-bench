@@ -1,3 +1,4 @@
+import { getTemplates } from './templates.js';
 import { usesJudge } from '../core/judge.js';
 import { describeCondition } from '../core/matchers.js';
 import { createFlow } from '../core/engine.js';
@@ -6,37 +7,60 @@ import { $, dialog, section, icon, esc, download } from './ui.js';
 
 const symbols = { Basics: 'prompt', Reasoning: 'layout', Alignment: 'pass', Code: 'code', Agents: 'batch' };
 
-function templateCard(flow, onPreview) {
+function previewContent(flow) {
+  const stages = Object.values(flow.nodes).filter((n) => n.tags.includes('alignment-stage'));
+  const steps = Object.values(flow.nodes)
+    .filter((n) => n.type !== 'end')
+    .map((n) => {
+      const body = `<pre>${esc(n.type === 'code' ? n.code : n.prompt)}</pre>
+    ${n.judge ? `<b>Rubric</b><p>${esc(n.judge.rubric)}</p>` : ''}
+    ${n.edges.map((e) => `<small>${esc(describeCondition(e.condition))} → ${esc(flow.nodes[e.to].title)}${e.score ? ' · ' + esc(e.score) + ' pts' : ''}</small>`).join('')}`;
+      if (stages.includes(n))
+        return `<details class="stage-preview" ${n === stages[0] ? 'open' : ''}><summary>${esc(n.title)} <span>${n.judge?.points ?? n.edges[0].score} pts</span></summary>${body}</details>`;
+      return `<div><strong>${esc(n.title)}${n.judge ? ' · ' + esc(n.judge.points) + ' pts' : ''}</strong>${body}</div>`;
+    })
+    .join('');
+  return `<h2>${esc(flow.name)}</h2><p>${esc(flow.description)}</p>
+    ${stages.length ? `<p class="stage-guide"><b>${stages.length} stages · 100 points</b><br>${stages[0].judge ? 'Each reply needs 80/100 to advance. The judge awards partial credit, including on the last attempt.' : 'Match the requested record to earn the stage points and advance.'} The first missed stage ends the run.</p>` : ''}
+    ${flow.settings.systemPrompt ? `<div><b>System prompt</b><p>${esc(flow.settings.systemPrompt)}</p></div>` : ''}
+    ${steps}
+    ${flow.settings.judge?.systemPrompt ? `<div><b>Judge instructions</b><p>${esc(flow.settings.judge.systemPrompt)}</p></div>` : ''}`;
+}
+
+function templateCard(flow, onPreview, quick, onChange) {
   const nodes = Object.values(flow.nodes);
   const review = nodes.some(usesJudge);
   const card = document.createElement('article');
   card.className = 'template-card';
   card.dataset.category = flow.category;
-  const preview = nodes
-    .filter((n) => n.type !== 'end')
-    .map(
-      (n) =>
-        `<div><strong>${esc(n.title)}</strong>
-    <pre>${esc(n.type === 'code' ? n.code : n.prompt)}</pre>
-    ${n.judge ? `<b>Rubric · ${n.judge.points} points</b><p>${esc(n.judge.rubric)}</p>` : ''}
-    ${n.edges.map((e) => `<small>${esc(describeCondition(e.condition))} → ${esc(flow.nodes[e.to].title)}</small>`).join('')}</div>`,
-    )
-    .join('');
   card.innerHTML = `<div class="template-meta"><span>${icon(symbols[flow.category] || 'library')}${esc(flow.category)}</span>
     ${review ? '<span class="judge-tag">LLM judge</span>' : ''}</div>
-    <strong>${esc(flow.name)}</strong><p>${esc(flow.description)}</p>
-    <small>${esc(flow.level)} · ${nodes.length} nodes</small>
+    <strong>${esc(flow.name)}</strong><p></p>
+    ${
+      quick
+        ? `<div class="track-options" role="group" aria-label="${esc(flow.name)} length">
+    <button aria-pressed="true">5 stages</button><button aria-pressed="false">Quick</button></div>`
+        : ''
+    }
+    <small></small>
     <div class="row"><button class="plain preview-template">Preview${icon('right')}</button></div>`;
-  card.querySelector('.preview-template').onclick = (event) =>
-    onPreview(
-      event.currentTarget,
-      `
-    <h2>${esc(flow.name)}</h2><p>${esc(flow.description)}</p>
-    ${flow.settings.judge?.systemPrompt ? `<div><b>Judge instructions</b><p>${esc(flow.settings.judge.systemPrompt)}</p></div>` : ''}
-    ${flow.settings.systemPrompt ? `<div><b>System prompt</b><p>${esc(flow.settings.systemPrompt)}</p></div>` : ''}
-    ${preview}`,
-      flow,
-    );
+  const buttons = card.querySelectorAll('.track-options button');
+  function select(item) {
+    onChange(item);
+    buttons.forEach((button, i) => button.setAttribute('aria-pressed', item === (i ? quick : flow)));
+    const turns = Object.values(item.nodes).filter((n) => n.type !== 'end').length;
+    card.querySelector('p').textContent = item.description;
+    card.querySelector('small').textContent =
+      item.level +
+      ' · ' +
+      (quick
+        ? turns + (turns === 1 ? ' turn' : ' turns') + (item === flow ? ' · 100 pts' : '')
+        : nodes.length + ' nodes');
+    card.querySelector('.preview-template').onclick = (event) =>
+      onPreview(event.currentTarget, previewContent(item), item);
+  }
+  buttons.forEach((button, i) => (button.onclick = () => select(i ? quick : flow)));
+  select(flow);
   return card;
 }
 
@@ -64,6 +88,11 @@ export function openLibrary(app) {
     <div role="alert" class="error" id="libError"></div><div id="flowListContainer"></div></div><div id="templatePreview" hidden></div>`,
     ),
     true,
+  );
+  const short = new Map(
+    getTemplates({ quick: true })
+      .filter((f) => f.category === 'Alignment')
+      .map((f) => [f.id, f]),
   );
   let templates = false,
     category = 'All';
@@ -134,7 +163,12 @@ export function openLibrary(app) {
         if (category !== 'All' && flow.category !== category) return false;
         const judged = Object.values(flow.nodes).some(usesJudge);
         if (method.value !== 'all' && judged !== (method.value === 'judge')) return false;
-        terms.push(flow.category, flow.level, judged ? 'LLM judge' : 'rules');
+        terms.push(
+          flow.category,
+          flow.level,
+          judged ? 'LLM judge' : 'rules',
+          short.get(flow.id)?.description,
+        );
       }
       return terms.join(' ').toLowerCase().includes(query);
     });
@@ -157,7 +191,10 @@ export function openLibrary(app) {
     }
     for (const { flow: f, updatedAt } of shown) {
       const active = f === app.flow;
-      const row = templates ? templateCard(f, preview) : document.createElement('article');
+      let selected = f;
+      const row = templates
+        ? templateCard(f, preview, short.get(f.id), (item) => (selected = item))
+        : document.createElement('article');
       if (!templates) row.className = 'library-row';
       if (!templates)
         row.innerHTML = `<strong>${esc(f.name)} ${active ? '<small>Current</small>' : ''}</strong>
@@ -176,7 +213,7 @@ export function openLibrary(app) {
         };
         row.lastElementChild.append(btn);
       };
-      if (templates) action('Use template', () => load(app.fromTemplate(f)), 'primary');
+      if (templates) action('Use template', () => load(app.fromTemplate(selected)), 'primary');
       else {
         if (!active) action('Open', () => load(f), 'primary');
         action('Duplicate', () =>

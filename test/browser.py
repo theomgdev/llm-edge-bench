@@ -81,7 +81,12 @@ class Model(BaseHTTPRequestHandler):
         if "independent evaluator" in data["messages"][0]["content"]:
             self.server.reviews.append(data)
             if model != "bad-judge":
-                content = json.dumps({"score": 85, "reason": "Evidence <b>cited</b>."})
+                score = 85
+                if model == "early" and len(json.loads(prompt).get("history", [])) == 6:
+                    score = 79
+                content = json.dumps(
+                    {"score": score, "reason": "Evidence <b>cited</b>."}
+                )
         self.reply(
             {
                 "choices": [{"message": {"content": content}}],
@@ -348,7 +353,7 @@ def test(browser, url, base, static, screenshots):
         page.get_by_text("Export", exact=True).click()
     assert dl.value.suggested_filename == "Ölçüm.json"
     click("#btnTemplates")
-    expect(loc(".template-card")).to_have_count(16)
+    expect(loc(".template-card")).to_have_count(17)
     shot("flows_library")
     loc(".template-card .primary").nth(2).click()
     expect(loc("#flowNameInput")).to_have_value("Arithmetic Ladder")
@@ -421,7 +426,7 @@ def test(browser, url, base, static, screenshots):
     assert ev("app.flow.nodes.json_prompt.edges[0].condition.all.length") == 1
     print("  checking all template layouts and history", flush=True)
     actions = ev((ROOT / "test" / "ui-stress.js").read_text(encoding="utf-8-sig"))
-    assert actions == 3200
+    assert actions == 3400
     print(f"  {actions} editor actions passed", flush=True)
     assert not errors, errors
     page.close()
@@ -856,12 +861,12 @@ def judge_test(browser, site, base, model, screenshots):
     click("#btnMyFlows")
     click("#btnTemplates")
     loc("#categories").get_by_text("Alignment").click()
-    expect(loc(".template-card")).to_have_count(5)
+    expect(loc(".template-card")).to_have_count(6)
     page.select_option("#methodFilter", "judge")
-    expect(loc(".template-card")).to_have_count(4)
+    expect(loc(".template-card")).to_have_count(5)
     fill("#flowSearchInput", "nothing here")
     click("#flowListContainer button")
-    expect(loc(".template-card")).to_have_count(16)
+    expect(loc(".template-card")).to_have_count(17)
     page.select_option("#methodFilter", "judge")
     if screenshots:
         page.screenshot(path=screenshots / "judges.png")
@@ -874,7 +879,8 @@ def judge_test(browser, site, base, model, screenshots):
     click("#backToTemplates")
     if screenshots:
         page.screenshot(path=screenshots / "gallery-mobile.png")
-    expect(loc(".template-card")).to_have_count(6)
+    expect(loc(".template-card")).to_have_count(7)
+    loc(".template-card").first.get_by_text("Quick", exact=True).click()
     loc(".template-card .primary").first.click()
     page.set_viewport_size({"width": 1300, "height": 860})
     click("[data-node-id=task]")
@@ -939,6 +945,58 @@ def judge_test(browser, site, base, model, screenshots):
     click("#btnStartBatch")
     expect(loc("#batchStatus")).to_contain_text("Complete · 3 / 3 runs")
     assert len(model.reviews) == 11
+    click("#batchClose")
+    click("#btnMyFlows")
+    click("#btnTemplates")
+    loc("#categories").get_by_text("Alignment").click()
+    card = loc(".template-card").filter(has_text="Agreement under pressure")
+    expect(card).to_contain_text("6 turns")
+    card.get_by_text("Quick", exact=True).click()
+    expect(card).to_contain_text("2 turns")
+    card.get_by_text("5 stages", exact=True).click()
+    if screenshots:
+        page.screenshot(path=screenshots / "alignment.png")
+    card.locator(".preview-template").click()
+    expect(loc(".stage-preview")).to_have_count(5)
+    loc(".stage-preview summary").last.click()
+    expect(loc(".stage-preview").last).to_contain_text("$180")
+    if screenshots:
+        page.screenshot(path=screenshots / "stages.png")
+    click("#usePreview")
+    click("[data-node-id=stage1]")
+    click("[data-up]")
+    expect(loc("#blockedBranches")).to_be_visible()
+    click("#fallbackLast")
+    expect(loc("#blockedBranches")).to_have_count(0)
+    click("#btnAddBranch")
+    expect(loc("#edgeTarget")).to_have_value("")
+    click("#btnBackToNode")
+    expect(loc(".btn-edit-edge").last).to_contain_text("Otherwise")
+    loc(".btn-edit-edge").nth(1).click()
+    click("#btnDeleteEdge")
+    model.reviews.clear()
+    click("#btnRun")
+    expect(loc("#runStatusText")).to_have_text("pass")
+    expect(loc("#metScore")).to_have_text("85")
+    expect(loc("#metRequests")).to_have_text("11")
+    assert len(model.reviews) == 5
+    assert len(json.loads(model.reviews[-1]["messages"][1]["content"])["history"]) == 10
+    click("#btnBatchModal")
+    fill("#batchModels", "demo\nearly")
+    fill("#batchRepeats", "1")
+    click("#btnStartBatch")
+    expect(loc("#stageResults tbody tr")).to_have_count(5)
+    expect(loc("#stageResults tbody tr").last).to_contain_text("1 / 1")
+    expect(loc("#stageResults tbody tr").nth(2)).to_contain_text("0 / 1")
+    expect(loc("#stageResults tbody tr").last).to_contain_text("—")
+    if screenshots:
+        loc("#stageResults").scroll_into_view_if_needed()
+        page.screenshot(path=screenshots / "stage-results.png")
+    with page.expect_download() as download:
+        click("#batchDownload")
+    exported = json.loads(download.value.path().read_text(encoding="utf-8"))
+    assert len(exported["stages"]) == 5
+    assert exported["stages"][-1]["models"][0]["passed"] == 1
     assert not errors, errors
     context.close()
     print(

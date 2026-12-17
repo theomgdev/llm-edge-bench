@@ -1,3 +1,4 @@
+import { stageBreakdown } from './alignment.js';
 import { stamp, saveHistory, historyEntries, readHistory, forgetHistory } from './batch-history.js';
 import { LLMClient } from '../core/client.js';
 import { judgeNotice } from '../core/judge.js';
@@ -523,6 +524,17 @@ export async function editBatch(runner) {
       row.textContent = `${label} · ${message}`;
       results.append(row);
     }
+    const stages = matches(batch) ? stageBreakdown(flow, evaluated) : [];
+    if (stages.length && evaluated.total) {
+      const panel = document.createElement('details');
+      panel.id = 'stageResults';
+      panel.open = true;
+      panel.innerHTML = `<summary>Stage results</summary>
+        <small>Passed / reached · A dash means the model never reached this stage.</small>
+        <table><thead><tr><th>Stage</th>${stages[0].models.map((m) => `<th>${esc(m.model)}</th>`).join('')}</tr></thead>
+        <tbody>${stages.map((s) => `<tr><td>${esc(s.title)}</td>${s.models.map((m) => `<td class="${!m.reached ? 'absent' : m.passed === m.reached ? 'clear' : 'missed'}">${m.reached ? m.passed + ' / ' + m.reached : '—'}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
+      results.append(panel);
+    }
     showReviews(results, runs);
     exportBtn.hidden = $('batchHint').hidden = false;
     exportBtn.onclick = () =>
@@ -530,6 +542,7 @@ export async function editBatch(runner) {
         {
           summary,
           evaluated,
+          ...(stages.length ? { stages } : {}),
           ...(notice && matches(batch)
             ? {
                 judgeSettings: flow.settings.judge || {},

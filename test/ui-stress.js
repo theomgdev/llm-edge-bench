@@ -50,7 +50,7 @@ async () => {
   check(app.graph.selectedNodeId === 'q1' && !app.graph.selectedEdge, 'stale branch');
   $('copyNode').click();
   const copy = app.flow.nodes[app.graph.selectedNodeId];
-  check(copy.edges.at(-1).to === copy.id, 'duplicate loop');
+  check(copy.edges.find((e) => e.label === 'self').to === copy.id, 'duplicate loop');
   const scale = app.graph.scale;
   $('btnZoomIn').click();
   $('btnZoomOut').click();

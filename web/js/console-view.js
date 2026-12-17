@@ -39,7 +39,7 @@ export class ConsoleView {
   metrics() {
     $('metRequests').textContent = this.requests;
     $('metTokens').textContent = this.tokens;
-    $('metScore').textContent = this.score;
+    $('metScore').textContent = Number(this.score.toFixed(8));
   }
   start(model) {
     this.clear();

@@ -6,6 +6,7 @@ import { executeCode } from '../core/code.js';
 import { $, icon, glyph, esc, dialog, section } from './ui.js';
 
 const memory = { conversation: 'Full conversation', window: 'Sliding window', isolated: 'Isolated' };
+const catchAll = (node) => node.edges.findIndex((e) => e.condition?.type === 'always' && !e.condition.negate);
 const retries = { keep: 'Keep attempts', drop: 'Drop attempts', summary: 'Summary only' };
 const choices = (list) => Object.fromEntries(list.map((t) => [t.id, t.label]));
 const pair = (a, b) => `<div class="pair">${a}${b}</div>`;
@@ -242,6 +243,14 @@ export class InspectorView {
       `
       <section class="summary"><div class="health ${report.errors.length ? 'bad' : report.warnings.length ? 'warn' : ''}">${icon(report.ok ? 'pass' : 'fail')}${state}</div>
       <p>${esc(description || 'Select a node to edit it. Drag from its right port to another node to connect them.')}</p></section>
+      ${items
+        .map((n, i) => {
+          const index = catchAll(n);
+          return index >= 0 && index < n.edges.length - 1
+            ? `<button class="jump plain" data-index="${i}">${icon('right')}<span class="error">Review blocked branches · ${esc(nodeLabel(n))}</span></button>`
+            : '';
+        })
+        .join('')}
       ${report.ok && judgeNotice(this.flow) ? `<div class="judge-notice">${esc(judgeNotice(this.flow))}</div>` : ''}
       <section><h3>Nodes <span>${items.length}</span></h3>
       ${items.map((n, i) => `<button class="jump plain" data-index="${i}">${glyph(n)}<span>${esc(nodeLabel(n))}</span>${n.id === startId ? '<small>Start</small>' : ''}${icon('right')}</button>`).join('') || hint('No nodes yet.')}
@@ -328,6 +337,7 @@ export class InspectorView {
       n.maxAttempts,
       `min="1" placeholder="${esc(code ? 1 : this.flow.settings.defaultMaxAttempts)}"`,
     );
+    const blocked = catchAll(n);
     const branchList = n.edges
       .map(
         (edge, i) => `<div class="branch-row">
@@ -355,7 +365,7 @@ export class InspectorView {
         end
           ? ''
           : `<h3>Branches <button id="btnAddBranch">+ Add branch</button></h3>
-        ${hint('The first matching branch wins.')}${branchList}
+        ${blocked >= 0 && blocked < n.edges.length - 1 ? `<p class="error" id="blockedBranches">Branch ${blocked + 1} always matches. Later branches cannot run.</p><button id="fallbackLast">Move to last</button>` : hint('The first matching branch wins.')}${branchList}
         ${this.judgePanel(n)}
         <details><summary>Retries and context</summary>
         ${
@@ -458,6 +468,12 @@ export class InspectorView {
       this.app.changed();
       this.showNode(id);
     };
+    if ($('fallbackLast'))
+      $('fallbackLast').onclick = () => {
+        n.edges.push(n.edges.splice(blocked, 1)[0]);
+        this.app.changed();
+        this.showNode(id);
+      };
     $('btnAddBranch').onclick = () => this.app.connect(id, null);
     for (const el of this.body.querySelectorAll('.btn-edit-edge'))
       el.onclick = () => this.app.graph.selectEdge(n.edges[el.dataset.index].id, id);

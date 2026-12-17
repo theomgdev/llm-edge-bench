@@ -1684,9 +1684,60 @@ dialog.wide:has(#libraryBrowse) {
 .template-card p {
   font-size: 13px;
 }
+.track-options {
+  display: flex;
+  gap: 3px;
+  background: #eff4f3;
+  border-radius: 10px;
+  padding: 3px;
+  margin: auto 0 6px;
+}
+.track-options button {
+  flex: 1;
+  background: transparent;
+  border: 1px solid transparent;
+  box-shadow: none;
+}
+.track-options button[aria-pressed='true'] {
+  background: white;
+  border-color: #c9ded8;
+  color: var(--green);
+  font-weight: 650;
+  box-shadow: 0 1px 3px #20404012;
+}
+#stageResults .clear {
+  color: var(--green);
+}
+#stageResults .missed {
+  color: #9c381e;
+  background: #fff4ed;
+  font-weight: 650;
+}
+#stageResults .absent {
+  color: #697786;
+}
+.stage-guide {
+  padding: 12px;
+  border-radius: 10px;
+  background: #edf8f5;
+  color: #195749;
+}
+.stage-preview {
+  border-top: 1px solid var(--line);
+  font-size: 13px;
+  padding-block: 5px;
+}
+.stage-preview summary span {
+  color: var(--green);
+  white-space: nowrap;
+  margin-left: 5px;
+}
 .template-card > small {
   margin-top: auto;
   padding: 4px 0 12px;
+}
+.track-options + small {
+  margin-top: 0;
 }
 .template-card .row {
   justify-content: space-between;
