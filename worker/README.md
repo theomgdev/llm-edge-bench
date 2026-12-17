@@ -11,7 +11,7 @@ Use this relay when a remote OpenAI-compatible API cannot return readable respon
 5. Paste the HTTPS Worker origin into the workbench, e.g. `https://my-relay.example.workers.dev`. Click **Check Worker**. This verifies routing and relay authentication without contacting a model provider.
 6. Supply your provider key if required. Use **Find models** or enter a model ID manually. Save the connection. A successful list only tests model discovery. Running the benchmark can incur provider charges.
 
-The browser remembers the route, API address, Worker origin and model. Re-enter secrets after reloading. Only connect to a Worker you trust. It can read prompts, replies and provider keys.
+The browser remembers the route, API address, Worker origin and model. Credentials stay in memory by default. Use **Remember credentials** to select tab storage, device storage or a passphrase-protected vault. Only connect to a Worker you trust. It can read prompts, replies and provider keys.
 
 ## Configuration
 

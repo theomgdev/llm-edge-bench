@@ -38,8 +38,8 @@ class Model(BaseHTTPRequestHandler):
         self.send_header("Access-Control-Allow-Headers", "content-type, authorization")
         self.end_headers()
 
-    def reply(self, value):
-        self.send_response(200)
+    def reply(self, value, status=200):
+        self.send_response(status)
         # Reproduce an API that accepts preflight but omits CORS on anonymous 200s.
         if self.headers.get("Authorization") == "Bearer test-only" and self.headers.get(
             "Origin"
@@ -61,6 +61,16 @@ class Model(BaseHTTPRequestHandler):
         data = json.loads(self.rfile.read(int(self.headers["content-length"])))
         self.server.calls.append(self.headers.get("Authorization"))
         model = data["model"]
+        if model in ("retired", "exhausted", "denied"):
+            status, code = {
+                "retired": (404, "model_not_found"),
+                "exhausted": (429, "insufficient_quota"),
+                "denied": (403, "model_access_denied"),
+            }[model]
+            self.reply({"error": {"code": code}}, status)
+            return
+        if model == "brief":
+            time.sleep(0.35)
         if model == "broken":
             self.reply({})
             return
@@ -225,7 +235,7 @@ def test(browser, url, base, static, screenshots):
     click("#btnStartBatch")
     assert ev("!document.querySelector('#batchModels').checkValidity()")
     page.fill("#batchModels", "demo\nbroken")
-    for value in ["0", "2.5", "21"]:
+    for value in ["0", "2.5", "1001"]:
         page.fill("#batchRepeats", value)
         click("#btnStartBatch")
         assert ev("!document.querySelector('#batchRepeats').checkValidity()")
@@ -623,6 +633,140 @@ def connection_test(browser, site, base, model, screenshots):
     )
 
 
+def credential_test(browser, site, base, model, screenshots):
+    context = browser.new_context(viewport={"width": 1100, "height": 860})
+    page = context.new_page()
+    page.set_default_timeout(7000)
+    errors = []
+    accept = [True]
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    page.on("dialog", lambda d: d.accept() if accept[0] else d.dismiss())
+    page.goto(site)
+    click, fill, loc = page.click, page.fill, page.locator
+    model.calls.clear()
+    click("#btnModel")
+    fill("#apiBaseUrl", base)
+    fill("#apiKey", "test-only")
+    fill("#modelInput", "demo")
+    click("#testOptions summary")
+    click("#checkAccess")
+    expect(loc("#probeResult")).to_contain_text("HTTP 200")
+    accept[0] = False
+    click("#testModel")
+    assert not model.calls
+    accept[0] = True
+    click("#testModel")
+    expect(loc("#probeResult")).to_contain_text("Text received")
+    assert model.calls == ["Bearer test-only"]
+    if screenshots:
+        page.screenshot(path=screenshots / "probe.png")
+    for mode in ["session", "device", "vault"]:
+        page.select_option("#keyStorage", mode)
+        if mode == "vault":
+            fill("#vaultPassword", "test passphrase abc")
+            fill("#vaultRepeat", "wrong")
+            click("#saveConnection")
+            expect(loc("#vaultStatus")).to_contain_text("match")
+            fill("#vaultRepeat", "test passphrase abc")
+        click("#saveConnection")
+        expect(loc("#modalCard")).not_to_be_visible()
+        saved = page.evaluate("JSON.stringify(localStorage)")
+        assert ("test-only" in saved) == (mode == "device")
+        assert "test passphrase" not in saved
+        assert ("test-only" in page.evaluate("JSON.stringify(sessionStorage)")) == (
+            mode == "session"
+        )
+        page.reload()
+        click("#btnModel")
+        if mode == "vault":
+            expect(loc("#apiKey")).to_be_disabled()
+            fill("#unlockPassword", "wrong password")
+            click("#unlockVault")
+            expect(loc("#vaultStatus")).to_contain_text("Could not unlock")
+            expect(loc("#apiKey")).to_have_value("")
+            fill("#unlockPassword", "test passphrase abc")
+            click("#unlockVault")
+        expect(loc("#apiKey")).to_have_value("test-only")
+        expect(loc("#keyStorage")).to_have_value(mode)
+    click("#lockVault")
+    click("#btnRun")
+    expect(loc("#unlockPanel")).to_be_visible()
+    assert len(model.calls) == 1
+    if screenshots:
+        page.screenshot(path=screenshots / "locked.png")
+    click("#forgetKeys")
+    assert "vault" not in page.evaluate("localStorage.edge_connection")
+    click("#btnModel")
+    fill("#apiKey", "test-only")
+    page.select_option("#keyStorage", "session")
+    click("#saveConnection")
+    click("#btnBatchModal")
+    fill("#batchModels", "retired\nexhausted\ndenied\ndemo")
+    fill("#batchConcurrency", "8")
+    fill("#batchRepeats", "3")
+    model.calls.clear()
+    click("#batchTest")
+    expect(loc("#batchStatus")).to_contain_text("1 passed")
+    assert len(model.calls) == 4
+    expect(loc("#batchChecks")).to_contain_text("quota")
+    click("#btnStartBatch")
+    expect(loc("#batchStatus")).to_contain_text("6 / 12 runs · 3 errors · 6 skipped")
+    assert len(model.calls) == 13, len(model.calls)
+    expect(loc("#batchResults")).to_contain_text("100.0%")
+    expect(
+        loc("#batchResults tbody tr").filter(has_text="retired").locator("td").nth(2)
+    ).to_have_text("—")
+    if screenshots:
+        page.screenshot(path=screenshots / "mixed.png")
+    with page.expect_download() as dl:
+        click("#batchDownload")
+    data = dl.value.path().read_text()
+    assert "test-only" not in data and json.loads(data)["skipped"] == 6
+    fill("#batchModels", "brief")
+    fill("#batchRepeats", "2")
+    click("#keepProgress")
+    model.calls.clear()
+    click("#btnStartBatch")
+    click("#batchPause")
+    expect(loc("#batchStatus")).to_contain_text("Paused")
+    click("#modalClose")
+    checkpoint = page.evaluate("sessionStorage.edge_batch_checkpoint")
+    assert (
+        "test-only" not in checkpoint
+        and "2 + 2" not in checkpoint
+        and "answer" not in checkpoint
+    )
+    page.reload()
+    click("#btnBatchModal")
+    expect(loc("#batchStatus")).to_contain_text("Restored")
+    click("#batchResume")
+    expect(loc("#batchStatus")).to_contain_text("Complete")
+    assert len(model.calls) == 4
+    click("#keepProgress")
+    assert not page.evaluate("sessionStorage.getItem('edge_batch_checkpoint')")
+    click("#modalClose")
+    click("#btnModel")
+    expect(loc("#apiKey")).to_have_value("test-only")
+    other = page.context.new_page()
+    other.on("dialog", lambda d: d.accept())
+    other.goto(site)
+    other.click("#btnModel")
+    expect(other.locator("#apiKey")).to_have_value("")
+    other.click("#forgetKeys")
+    expect(loc("#modalCard")).not_to_be_visible()
+    assert "test-only" not in page.evaluate("JSON.stringify(sessionStorage)")
+    click("#btnRun")
+    expect(loc("#apiKey")).to_have_value("")
+    assert len(model.calls) == 4
+    other.close()
+    assert not errors, errors
+    context.close()
+    print(
+        "  credentials, encrypted vault, model test, mixed batch, pause and resume passed",
+        flush=True,
+    )
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument(
@@ -674,6 +818,13 @@ def main():
             for name in args.browsers:
                 print(name, flush=True)
                 browser = getattr(playwright, name).launch()
+                credential_test(
+                    browser,
+                    site,
+                    base,
+                    model,
+                    args.screenshots if name == "chromium" else None,
+                )
                 worker_test(
                     browser, site, args.screenshots if name == "chromium" else None
                 )

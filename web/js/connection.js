@@ -1,12 +1,25 @@
 import { LLMClient, parsePairingCode, workerOrigin } from '../core/client.js';
 import { providers, baseProblem, isLocal, bridgeCommand, cloudTarget, routeFor } from './endpoints.js';
 import { $, dialog, section, esc, icon } from './ui.js';
+import { clearCredentials, commitCredentials, prepareCredentials, scopeOf, unseal } from './credentials.js';
 
 const source = 'https://github.com/theomgdev/llm-edge-bench/tree/master/worker';
 const deploy = 'https://deploy.workers.cloudflare.com/?url=' + source;
 
 function connectionForm(config, localProxy, repair) {
   return `<div class="connection-form">
+    <div id="unlockPanel" class="connection-note" hidden>
+      <strong>Encrypted vault locked</strong>
+      <p>${esc(config.model)} · ${esc(config.baseUrl)}</p>
+      <p>Unlock your saved credentials for this tab. Your passphrase stays on this device.</p>
+      <label for="unlockPassword">Vault passphrase</label>
+      <div class="row"><input type="password" id="unlockPassword" autocomplete="off"><button id="unlockVault">Unlock</button></div>
+    </div>
+    <div class="row key-tools">
+      <button id="lockVault" hidden>Lock vault</button><button class="danger" id="forgetKeys" hidden>Forget keys</button>
+    </div>
+    <p id="vaultStatus" role="alert" class="error"></p>
+    <fieldset id="connectionFields">
     <p id="restoreNotice" class="connection-note" hidden></p>
     <div class="pair">
       <div><label for="provider">Provider</label>
@@ -73,14 +86,36 @@ function connectionForm(config, localProxy, repair) {
       </div>
     </div>
     <div class="connection-credentials">
-    <label for="apiKey">API key <small>Cleared on reload</small></label>
+    <label for="apiKey">API key</label>
     <div class="row"><input id="apiKey" type="password" autocomplete="off" spellcheck="false"><button id="btnToggleApiKey">Show</button></div>
     <small id="keyState" role="status"></small>
+    <label for="keyStorage">Remember credentials</label>
+    <select id="keyStorage" aria-describedby="storageHint">
+      <option value="memory">Memory only · default</option>
+      <option value="session">This tab · keep on reload</option>
+      <option value="device">This device · unencrypted</option>
+      <option value="vault">Encrypted vault · passphrase</option>
+    </select>
+    <small id="storageHint"></small>
+    <div id="vaultFields" class="connection-note" hidden>
+      <label for="vaultPassword">New passphrase <small>12+ characters</small></label>
+      <input type="password" autocomplete="new-password" id="vaultPassword">
+      <label for="vaultRepeat">Confirm passphrase</label>
+      <input type="password" autocomplete="new-password" id="vaultRepeat">
+      <small>Keep a copy in your password manager. A lost passphrase cannot be recovered.</small>
+    </div>
     <label for="modelInput">Model ID</label>
     <div class="row"><input id="modelInput" list="modelsDataList" required value="${esc(config.model)}" placeholder="Enter an ID or find models">
     <datalist id="modelsDataList"></datalist><button id="btnFetchModels">Find models</button></div>
     <div id="discovery" role="status"></div>
+    <details id="testOptions">
+      <summary>Test connection or model</summary>
+      <p>Check access without generating text. A model test sends one short prompt and may incur charges.</p>
+      <div class="actions"><button id="checkAccess">Check access</button><button id="testModel">Test model</button><button id="stopTest" hidden>Stop</button></div>
+      <p id="probeResult" role="status"></p>
+    </details>
     </div></div>
+    </fieldset>
   </div>`;
 }
 
@@ -112,18 +147,66 @@ export function editConnection(runner, repair) {
   worker.value = config.workerUrl || '';
   token.value = config.workerToken || '';
   mode.value = config.route;
+  const storage = $('keyStorage'),
+    password = $('vaultPassword'),
+    repeat = $('vaultRepeat'),
+    unlock = $('unlockPassword'),
+    warning = $('vaultStatus'),
+    fields = $('connectionFields'),
+    save = $('saveConnection'),
+    access = $('checkAccess'),
+    probe = $('testModel'),
+    stop = $('stopTest'),
+    probeResult = $('probeResult');
+  storage.value = config.storage;
+  const issue = (message) => {
+    warning.textContent = message;
+    warning.scrollIntoView({ block: 'nearest' });
+  };
+  let busy = false;
+  const lockedUI = () => {
+    $('unlockPanel').hidden = !config.locked;
+    fields.disabled = save.disabled = !!config.locked;
+    fields.hidden = save.hidden = !!config.locked;
+    $('lockVault').hidden = !config.vault || config.locked;
+    $('forgetKeys').hidden = !(
+      config.vault ||
+      config.locked ||
+      config.apiKey ||
+      config.workerToken ||
+      config.storage !== 'memory'
+    );
+    if (config.locked) unlock.focus();
+  };
   let pending;
   let tokenOrigin = workerOrigin(worker.value);
 
   function update() {
     const via = route();
-    modal.classList.toggle('wide', via === 'bridge' || via === 'worker');
+    modal.classList.toggle('wide', !config.locked && (via === 'bridge' || via === 'worker'));
     const problem = baseProblem(url.value.trim(), via !== 'server');
     const endpoint = !problem && new URL(url.value.trim());
     const target = endpoint && endpoint.href.replace(/\/+$/, '');
     const local = endpoint && isLocal(endpoint);
     const cloud = cloudTarget(endpoint);
     const preset = providers.find(([, base]) => base === target);
+    const vault = storage.value === 'vault';
+    $('vaultFields').hidden = !vault || config.locked;
+    $('storageHint').textContent =
+      {
+        memory: 'Cleared on reload.',
+        session: 'Unencrypted session storage. This tab keeps credentials across reloads.',
+        device:
+          'Stored in plain text. Scripts on this site can read saved keys. Use only on a private device.',
+        vault: config.vault
+          ? 'Locked on reload. Leave passphrase fields empty to keep unchanged keys.'
+          : 'Encrypted on this device. Unlock after reload.',
+      }[storage.value] +
+      (via === 'worker'
+        ? ' Includes the Worker token.'
+        : via === 'bridge'
+          ? ' Pairing codes stay in memory.'
+          : '');
     provider.value = preset?.[1] || '';
     $('providerHint').textContent =
       problem || preset?.[2] || 'Use an OpenAI-compatible Chat Completions endpoint.';
@@ -133,8 +216,8 @@ export function editConnection(runner, repair) {
       missing.push('API key');
     if (config.route === 'bridge' && via === 'bridge' && !code.value.trim()) missing.push('pairing code');
     if (config.route === 'worker' && via === 'worker' && !token.value.trim()) missing.push('Worker token');
-    $('restoreNotice').hidden = !missing.length;
-    $('restoreNotice').textContent = `Re-enter your ${missing.join(' and ')}. Secrets are cleared on reload.`;
+    $('restoreNotice').hidden = !missing.length || config.locked;
+    $('restoreNotice').textContent = `Re-enter your ${missing.join(' and ')} to restore this connection.`;
     $('bridgeHelp').hidden = via !== 'bridge';
     $('workerHelp').hidden = via !== 'worker';
     $('workerFields').hidden = !cloud;
@@ -170,11 +253,12 @@ export function editConnection(runner, repair) {
         (target && bridgeCommand(target, location.origin)) || 'Check your base URL.';
   }
   update();
+  lockedUI();
   modal.addEventListener(
     'close',
     () => {
       pending?.abort();
-      key.value = code.value = token.value = '';
+      key.value = code.value = token.value = password.value = repeat.value = unlock.value = '';
     },
     { once: true },
   );
@@ -182,7 +266,9 @@ export function editConnection(runner, repair) {
   function invalidate() {
     pending?.abort();
     $('modelsDataList').replaceChildren();
-    fetchBtn.disabled = check.disabled = false;
+    fetchBtn.disabled = check.disabled = access.disabled = probe.disabled = false;
+    stop.hidden = true;
+    probeResult.textContent = '';
     for (const field of [url, key, worker, code, token]) field.setCustomValidity('');
     for (const el of [status, report]) {
       el.textContent = '';
@@ -192,6 +278,8 @@ export function editConnection(runner, repair) {
   }
   url.oninput = () => {
     key.value = code.value = '';
+    storage.value = 'memory';
+    password.value = repeat.value = '';
     invalidate();
   };
   provider.onchange = () => {
@@ -202,6 +290,8 @@ export function editConnection(runner, repair) {
   };
   mode.onchange = () => {
     if (route() === 'worker') key.value = '';
+    storage.value = 'memory';
+    password.value = repeat.value = '';
     invalidate();
   };
   $('useBridge').onclick = () => {
@@ -222,6 +312,58 @@ export function editConnection(runner, repair) {
     if (tokenOrigin) tokenOrigin = workerOrigin(worker.value);
     key.value = '';
     invalidate();
+  };
+  storage.onchange = () => {
+    password.value = repeat.value = '';
+    update();
+  };
+  $('unlockVault').onclick = async () => {
+    if (busy) return;
+    busy = true;
+    const button = $('unlockVault');
+    button.disabled = true;
+    try {
+      const secrets = await unseal(config.vault, unlock.value, scopeOf(config));
+      if (!modal.open || !fields.isConnected) return;
+      Object.assign(config, secrets, { locked: false, needsKey: !!secrets.apiKey });
+      key.value = config.apiKey;
+      token.value = config.workerToken;
+      unlock.value = '';
+      warning.textContent = '';
+      lockedUI();
+      invalidate();
+      runner.label();
+    } catch (e) {
+      if (modal.open && fields.isConnected) issue(e.message);
+    } finally {
+      busy = false;
+      button.disabled = false;
+    }
+  };
+  unlock.onkeydown = (e) => {
+    if (e.key === 'Enter') $('unlockVault').click();
+  };
+  $('lockVault').onclick = () => {
+    if (busy) return;
+    Object.assign(config, { locked: true, apiKey: '', workerToken: '', bridgeCode: '' });
+    runner.label();
+    modal.close();
+  };
+  $('forgetKeys').onclick = () => {
+    if (
+      busy ||
+      !confirm(
+        'Remove saved credentials for this connection, including the encrypted vault? Keep a backup of your keys first.',
+      )
+    )
+      return;
+    try {
+      clearCredentials(config);
+      runner.label();
+      modal.close();
+    } catch (e) {
+      issue(e.message);
+    }
   };
   code.oninput = key.oninput = invalidate;
   token.oninput = () => {
@@ -300,16 +442,52 @@ export function editConnection(runner, repair) {
     workerToken: route() === 'worker' ? token.value.trim() : '',
     proxy: route() === 'server' ? localProxy : undefined,
   });
-  async function lookup(checkOnly) {
+  async function lookup(kind) {
+    const checkOnly = kind === 'worker';
     if (!valid(checkOnly)) return;
+    if (kind === 'model') {
+      input.value = input.value.trim();
+      if (
+        !input.reportValidity() ||
+        !confirm(
+          `Send one short chat request to ${input.value} with a 64-token output limit? Provider charges may apply.`,
+        )
+      )
+        return;
+    }
     invalidate();
     pending = new AbortController();
     const { signal } = pending;
-    check.disabled = fetchBtn.disabled = true;
-    const output = checkOnly ? report : status;
-    output.textContent = checkOnly ? 'Checking Worker…' : 'Looking for models…';
+    pending.kind = kind;
+    check.disabled = fetchBtn.disabled = access.disabled = probe.disabled = true;
+    const output = checkOnly ? report : kind === 'list' ? status : probeResult;
+    stop.hidden = output !== probeResult;
+    output.classList.remove('error');
+    output.textContent = {
+      worker: 'Checking Worker…',
+      list: 'Looking for models…',
+      access: 'Checking access…',
+      model: 'Waiting for model…',
+    }[kind];
+    const start = performance.now();
     try {
-      const client = new LLMClient({ ...settings(), timeoutMs: 15000 });
+      const client = new LLMClient({
+        ...settings(),
+        model: input.value.trim(),
+        timeoutMs: kind === 'model' ? 60000 : 15000,
+      });
+      if (kind === 'access') {
+        const result = await client.checkAccess(signal);
+        if (!signal.aborted)
+          output.textContent = `Readable HTTP ${result.status} from /models in ${Math.round(performance.now() - start)} ms. Chat access is untested.`;
+        return;
+      }
+      if (kind === 'model') {
+        const result = await client.testModel(signal);
+        if (!signal.aborted)
+          output.textContent = `Text received from ${result.model} in ${result.latencyMs} ms · ${result.usage.totalTokens || 'unreported'} tokens. Future quota may change.`;
+        return;
+      }
       if (checkOnly) {
         const stored = await client.checkWorker(signal);
         if (!signal.aborted)
@@ -337,37 +515,83 @@ export function editConnection(runner, repair) {
     } catch (e) {
       if (!signal.aborted) {
         output.classList.add('error');
-        output.textContent = e.message;
+        output.textContent = (kind === 'access' && e.status ? 'Server responded. ' : '') + e.message;
         if (route() === 'direct' && e.code === 'connection' && !e.status) $('corsHelp').open = true;
       }
     } finally {
       if (!signal.aborted) {
-        fetchBtn.disabled = check.disabled = false;
+        fetchBtn.disabled = check.disabled = access.disabled = probe.disabled = false;
+        stop.hidden = true;
         output.scrollIntoView({ block: 'nearest' });
       }
     }
   }
-  check.onclick = () => lookup(true);
-  fetchBtn.onclick = () => lookup(false);
-  $('saveConnection').onclick = () => {
+  check.onclick = () => lookup('worker');
+  fetchBtn.onclick = () => lookup('list');
+  access.onclick = () => lookup('access');
+  probe.onclick = () => lookup('model');
+  input.oninput = () => {
+    if (pending?.kind === 'model') invalidate();
+  };
+  stop.onclick = () => {
+    const billed = pending?.kind === 'model';
+    invalidate();
+    probeResult.textContent = billed
+      ? 'Stopped waiting. The provider may have processed this request.'
+      : 'Check cancelled.';
+  };
+  save.onclick = async () => {
+    if (busy || config.locked) return;
     input.value = input.value.trim();
     if (!valid() || !input.reportValidity()) return;
-    const current = settings();
-    const values = {
-      baseUrl: current.baseUrl,
-      model: input.value,
-      needsKey: !!current.apiKey,
-      route: mode.value,
-      workerUrl: current.workerUrl,
-    };
-    Object.assign(config, current, values);
-    runner.configured = true;
+    const current = { ...settings(), model: input.value, storage: storage.value, route: mode.value };
+    if (storage.value === 'vault' && password.value !== repeat.value)
+      return issue('Passphrases do not match.');
+    if (
+      storage.value === 'device' &&
+      config.storage !== 'device' &&
+      (current.apiKey || current.workerToken) &&
+      !confirm('Save credentials unencrypted on this device? Other scripts on this site can read them.')
+    )
+      return;
+    if (
+      config.storage !== 'memory' &&
+      (config.storage !== storage.value ||
+        scopeOf(config) !== scopeOf(current) ||
+        !(current.apiKey || current.workerToken)) &&
+      !confirm('Saving this connection will replace the previous saved credentials. Continue?')
+    )
+      return;
+    busy = true;
+    fields.disabled = save.disabled = true;
+    warning.textContent = '';
     try {
-      localStorage.setItem('edge_connection', JSON.stringify(values));
-    } catch {
-      /* Session only. */
+      const prepared = await prepareCredentials(current, config, password.value);
+      if (!modal.open || !fields.isConnected) return;
+      try {
+        commitCredentials(prepared);
+      } catch (e) {
+        if (
+          prepared.record.storage !== 'memory' ||
+          config.storage !== 'memory' ||
+          !confirm(e.message + ' Use memory only for this tab?')
+        )
+          throw e;
+      }
+      Object.assign(config, current, {
+        needsKey: !!current.apiKey,
+        storage: prepared.record.storage,
+        vault: prepared.record.vault,
+        locked: false,
+      });
+      runner.configured = true;
+      runner.label();
+      modal.close();
+    } catch (e) {
+      if (modal.open && fields.isConnected) issue(e.message);
+    } finally {
+      busy = false;
+      fields.disabled = save.disabled = false;
     }
-    runner.label();
-    modal.close();
   };
 }

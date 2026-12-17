@@ -80,7 +80,7 @@ Open [LLM Edge Bench](https://theomgdev.github.io/llm-edge-bench/) and click the
 ### Choose a connection
 
 - **Auto** uses Direct on the hosted site and Local server with `npm start`. The route preview shows who receives your requests. A failed call never silently changes the route.
-- **Direct** works when the API allows this site's origin. For loopback APIs, grant local network access if prompted. Changing the API address clears the key. Reloading clears keys, Worker tokens and pairing codes.
+- **Direct** works when the API allows this site's origin. For loopback APIs, grant local network access if prompted. Changing the API address clears the key field. Pairing codes always expire on reload.
 - **Cloudflare Worker** connects to a remote HTTPS API through a personal [Worker](worker/README.md). Use **Set up a personal Worker** in the connection dialog to generate your token and deploy. **Check Worker** verifies the token and selected destination without sending the provider key or a prompt. For APIs on your own computer, choose Local bridge.
 - **Local bridge** keeps the hosted interface and routes requests through your own computer. Download `bridge.mjs` from the connection dialog, install Node.js 18+ and run the displayed command in the download folder. With the repository, use `npm run bridge` for OmniRoute or `npm run bridge -- http://127.0.0.1:11434/v1` for Ollama. Verify the target and site in the terminal, paste the complete pairing code, then save. Keep the terminal open. Stop with Ctrl+C.
 - For cloud providers, keep the API key in a terminal environment variable named `EDGE_BRIDGE_API_KEY`. Run e.g. `npm run bridge -- https://api.openai.com/v1 --use-env-key`. Leave the browser key field empty. The bridge reads that variable only with the explicit flag.
@@ -88,17 +88,46 @@ Open [LLM Edge Bench](https://theomgdev.github.io/llm-edge-bench/) and click the
 
 The standalone bridge listens only on `127.0.0.1` with a fresh port and pairing secret. It accepts one site origin and one API base per session. Only model discovery and chat are forwarded. Remote APIs require HTTPS. Redirects are rejected. Keep the pairing code private and use only trusted flows. A paired page can make billable calls. For another deployment, run `node web/bridge.mjs <base-url> <site-origin>`.
 
+### Remember credentials
+
+Open the model selector and choose **Remember credentials**. This setting applies to the API key and, when applicable, the Worker token for the current connection. Saving a different connection replaces the previous one. The pairing code for a local bridge always stays in memory.
+
+| Setting | After reload | Storage |
+| --- | --- | --- |
+| Memory only (default) | Re-enter credentials | Current page memory |
+| This tab | Restored in the same tab | Unencrypted session storage |
+| This device | Restored in this browser profile | Unencrypted local storage, with confirmation |
+| Encrypted vault | Unlock with your passphrase | Local ciphertext bound to the API address, route and Worker |
+
+For the vault, choose a unique passphrase of at least 12 characters. Keep it in a password manager. The vault uses Web Crypto with AES-256-GCM, a fresh salt and IV, and PBKDF2-SHA-256 with 600,000 iterations. Use **Lock vault** to clear the unlocked keys from the current connection. **Forget keys** removes saved credentials, including the vault. There is no passphrase recovery. Keep a separate copy of your original API key.
+
+Browser storage is shared by pages on the same origin. Scripts on that origin can read unencrypted credentials. The vault protects stored data while locked. Running untrusted scripts while unlocked can still expose keys. Prefer a server-side key for sensitive work. See [OWASP browser storage guidance](https://cheatsheetseries.owasp.org/cheatsheets/HTML5_Security_Cheat_Sheet.html).
+
+### Test a connection
+
+- **Check access** requests the models endpoint and reports whether the browser can read its HTTP response. **Find models** also parses the catalog.
+- **Test model** sends one short, non-streaming Chat Completions request after confirmation. It requests a 64-token output limit and disables retries. The provider may charge for the request. An empty response, unsupported token parameter or exhausted reasoning budget can make the test inconclusive. A successful reply only verifies that moment.
+- **Batch → Test models** tests each distinct ID once. **Use passing models** replaces the list with the successful IDs. Starting a benchmark requires a separate action. Testing models is optional.
+
 ### When a run fails
 
 A network error can indicate CORS, a stopped server, DNS, TLS or browser permissions. Check the API logs before retrying. If DevTools reports HTTP 200 with a missing `Access-Control-Allow-Origin`, the provider may have completed the request. Allow the exact site origin on both preflight and actual responses, including errors, or use the bridge. See [MDN's CORS guide](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS).
 
-The client never automatically replays an unreadable or timed-out chat response. Only eligible HTTP 429 responses receive bounded transport retries. A connection failure stops queued batch jobs. Concurrent requests may already have reached the provider. Flow-level retries for evaluated answers still follow your graph.
+The client never automatically replays an unreadable or timed-out chat response. Only eligible HTTP 429 responses on individual runs receive bounded transport retries. Flow-level retries for evaluated answers still follow your graph.
+
+### Long batches and recovery
+
+Run up to 1,000 repeats per model with up to 10 concurrent runs. The first round completes before repeats start. A removed model, model permission error, rate limit or quota issue skips remaining queued repeats for that model. Other models continue. A shared connection or authentication failure stops scheduling. Already active requests may finish and incur charges.
+
+**Pause after active runs** lets active jobs finish. **Stop batch** interrupts them. **Resume pending** starts only unfinished jobs. An interrupted job restarts from its first step and can repeat paid calls. Completed errors are retained. Pass rate and average score exclude errors. The JSON export includes both the complete summary and the evaluated subset.
+
+Enable **Keep scores and pending jobs on reload** for an optional tab checkpoint. Reopen the same flow and API in this tab and select **Batch** to recover it. Resume is always manual. One checkpoint per tab keeps model IDs, completion state and metrics. Export before reloading if you need prompts, responses and full traces. Browser storage quotas, a tab closing or an abrupt crash can prevent recovery.
 
 ---
 
 ## First evaluation
 
-1. Open the model selector in the header. Set the base URL and use **Find models** or enter a model ID. The browser remembers the URL and model. A key entered here is kept in memory only.
+1. Open the model selector in the header. Set the base URL and use **Find models** or enter a model ID. The browser remembers the URL and model. Credentials stay in memory by default.
 2. Open **Library → Templates** and choose a flow. To edit a rule, select its branch. Branches run in order and the first match wins.
 3. Use **Validate** before running. The sliders in **Flow overview** open memory, limits and normalization settings.
 4. Choose **Run flow** for a trace or **Batch** for a comparison. Stop cancels pending requests. Export results from the batch dialog before closing it.

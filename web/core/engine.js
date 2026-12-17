@@ -450,7 +450,8 @@ export async function runFlow(flow, client, opts = {}) {
           run.steps.push(step);
           emit({ type: 'step:error', runId: run.id, nodeId: node.id, error: err.message, step: step.index, failedStep: step });
           run.status = 'error';
-          if (['connection', 'format'].includes(err.code)) run.errorCode = err.code;
+          if (['connection', 'format', 'model'].includes(err.code)) run.errorCode = err.code;
+          if (Number.isInteger(err.status)) run.httpStatus = err.status;
           run.stopReason = run.errorCode ? err.message : `model error: ${err.message}`;
           run.error = err.message;
           break;
@@ -638,25 +639,31 @@ function prepCondition(cond, allowExpr, vars = {}) {
 export async function runBatch(flow, targets, opts = {}) {
   const { repeats = 1, concurrency = 1 } = opts;
   if (![repeats, concurrency].every(n => Number.isSafeInteger(n) && n > 0)) throw new RangeError('Use positive integer batch sizes.');
-  const jobs = [];
-  for (const t of targets) for (let i = 0; i < repeats; i++) jobs.push({ target: t, index: i });
-
-  const results = new Array(jobs.length);
+  // Compute jobs on demand. A large cancelled benchmark should not allocate its entire queue.
+  const total = targets.length * repeats;
+  if (!Number.isSafeInteger(total)) throw new RangeError('Batch is too large.');
+  const results = [];
   let cursor = 0;
-  const worker = async () => {
-    while (cursor < jobs.length) {
-      if (opts.signal?.aborted || opts.shouldStop?.()) return;
-      const myIndex = cursor++;
-      const job = jobs[myIndex];
-      results[myIndex] = await runFlow(flow, job.target.client, {
+  async function worker(end) {
+    while (cursor < end) {
+      if (opts.signal?.aborted || opts.shouldStop?.() || opts.stopScheduling?.()) return;
+      const slot = cursor++;
+      const target = targets[opts.interleave ? slot % targets.length : Math.floor(slot / repeats)];
+      const index = opts.interleave ? Math.floor(slot / targets.length) : slot % repeats;
+      if (opts.skipJob?.(target.label, index)) continue;
+      const run = await runFlow(flow, target.client, {
         ...opts,
-        modelLabel: job.target.label,
-        seedIndex: job.index,
+        modelLabel: target.label,
+        seedIndex: index,
       });
-      opts.onRunComplete?.(results[myIndex]);
+      results[slot] = run;
+      opts.onRunComplete?.(run);
     }
-  };
-  await Promise.all(Array.from({ length: Math.min(concurrency, jobs.length) }, worker));
+  }
+  const drain = end => Promise.all(Array.from({ length: Math.min(concurrency, end - cursor) }, () => worker(end)));
+  // Let each model finish its first real run before scheduling repeats for it.
+  if (opts.interleave) await drain(targets.length);
+  await drain(total);
   return results.filter(Boolean);
 }
 

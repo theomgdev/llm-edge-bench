@@ -989,6 +989,31 @@ dialog::backdrop {
 .connection-credentials {
   margin-top: 14px;
 }
+#storageHint {
+  display: block;
+  margin-top: 5px;
+  color: var(--muted);
+}
+.key-tools {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+.key-tools:has(button:not([hidden])) {
+  margin-bottom: 10px;
+}
+#testOptions summary {
+  color: var(--accent);
+  font-weight: 600;
+}
+#testOptions {
+  font-size: 13px;
+}
+#connectionFields {
+  width: 100%;
+}
+#probeResult:not(.error) {
+  color: var(--green);
+}
 @media (min-width: 760px) {
   dialog.wide #connectionBody {
     display: grid;
@@ -1140,6 +1165,22 @@ progress {
 }
 #batchResults {
   overflow: auto;
+}
+.batch-check {
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+#batchChecks {
+  max-height: 160px;
+  overflow: auto;
+}
+#batchChecks p,
+#batchHint,
+#batchEstimate {
+  font-size: 13px;
+}
+#batchChecks p:not(:empty) {
+  margin: 4px 0;
 }
 table {
   border-collapse: collapse;

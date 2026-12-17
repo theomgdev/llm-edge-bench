@@ -81,7 +81,21 @@ export class LLMClient {
     return data.storedKey === true;
   }
 
-  async #lookup(path, signal) {
+  async checkAccess(signal) {
+    return this.#lookup('/models',signal,true);
+  }
+
+  async testModel(signal) {
+    const probe = this.withModel(this.model);
+    probe.retries=0;
+    probe.params={};
+    const budget=/^https:\/\/api\.openai\.com\//i.test(this.baseUrl)?{max_completion_tokens:64}:{max_tokens:64};
+    const result=await probe.chat([{role:'user',content:'Reply only with OK.'}],budget,signal);
+    if (!result.text.trim()) throw new LLMError('The model returned no text. Check its output budget and compatibility.');
+    return result;
+  }
+
+  async #lookup(path, signal, accessOnly=false) {
     const { url, headers, body } = this.#prepare(path, null);
     const controller = new AbortController();
     const abort = () => controller.abort();
@@ -100,6 +114,7 @@ export class LLMClient {
       signal?.removeEventListener('abort', abort);
     }
     if (!res.ok) throw this.#httpError(res, text, false);
+    if(accessOnly) return {status:res.status};
     try { return JSON.parse(text); } catch {
       if (path === '/check') throw new LLMError('Expected an Edge Bench Worker. Verify its address and deployment.');
       throw new LLMError('Expected a JSON model list. Check the base URL or enter a model ID manually.');
@@ -152,7 +167,11 @@ export class LLMClient {
         try { data = JSON.parse(text); } catch {
           throw new LLMError('Expected JSON. Check the API base URL and disable streaming. The model may have run.', { status: res.status, code: 'connection' });
         }
-        if (data?.error) throw new LLMError('The gateway returned an error inside HTTP 200. Check the model ID, permissions and gateway logs.', { code: 'connection' });
+        if (data?.error) {
+          const error = this.#modelError(Number(data.error.status || data.error.code) || 200,JSON.stringify(data.error));
+          if(error)throw error;
+          throw new LLMError('The gateway returned an error inside HTTP 200. Check the model ID, permissions and gateway logs.', { code: 'format' });
+        }
         const choice = data?.choices?.[0];
         if (choice?.finish_reason === 'length' && !choice.message?.content)
           throw new LLMError('Token limit reached before an answer. Increase the output budget in flow settings.');
@@ -216,6 +235,18 @@ export class LLMClient {
     return new LLMError(message + caution, { code: 'connection', cause });
   }
 
+  #modelError(status, body) {
+    const model = message => new LLMError(message,{status,code:'model'});
+    if(status===402 || /insufficient_quota|quota[_ ]exceeded|billing_hard_limit|insufficient.?(credits|balance)|resource_exhausted/i.test(body))
+      return model(`Model quota or credit exhausted (HTTP ${status}). Check billing and model limits.`);
+    if(status===429) return model('Rate or quota limit (HTTP 429). Check available credit and wait before trying again.');
+    if(status===404||status===410||/model_not_found|model_decommissioned|model_retired|model.*no longer (available|supported)/i.test(body))
+      return model(`Model unavailable (HTTP ${status}). Verify the model ID and /chat/completions route or choose a current model.`);
+    if(status===403 || /model_access_denied|model_permission_denied/i.test(body))
+      return model(`Model access denied (HTTP ${status}). Check the API key and model permissions.`);
+    if(status===503) return model('Model temporarily unavailable (HTTP 503). Check provider status before retrying.');
+  }
+
   #httpError(res, body, chat) {
     const status = res.status;
     const error = message => new LLMError(message, { status, code: 'connection' });
@@ -234,6 +265,11 @@ export class LLMClient {
       return error(hints[issue] || 'Verify your Edge Bench Worker deployment.');
     }
     if (this.bridgeCode && status === 409 && body.includes('paired API')) return error('Check that the base URL matches the bridge terminal.');
+    if (this.bridgeCode && status===403 && body.includes('pairing code')) return error('Check the local bridge pairing code.');
+    if(chat && status!==401){
+      const specific=this.#modelError(status,body);
+      if(specific)return specific;
+    }
     if (status === 401 || status === 403)
       return error(`Access denied (HTTP ${status}). Check the API key and permissions.` + (this.bridgeCode && status === 403 ? ' Verify the pairing code too.' : ''));
     if (this.proxy && [502, 504].includes(status))
