@@ -101,7 +101,7 @@ export class GraphView {
       const heading = document.createElement('button');
       heading.innerHTML = `${glyph(node)}<strong>${esc(nodeLabel(node))}${usesJudge(node) ? ' · Judge' : ''}</strong>
         ${this.flow.startId === node.id ? '<small>Start</small>' : ''}
-        ${icon('right')}<p>${esc(node.type === 'end' ? (node.outcome || 'End') + ' · ' + node.score + ' pts' : node.type === 'code' ? node.code : node.prompt)}</p>`;
+        ${icon('right')}<p>${esc(node.type === 'end' ? (node.outcome || 'End') + ' · ' + node.score + ' pts' : node.type === 'score' ? 'Route by total points' : node.type === 'code' ? node.code : node.prompt)}</p>`;
       heading.onclick = () => this.selectNode(node.id);
       card.append(heading);
       for (const { edge, caption } of graphBranches(node.edges)) {
@@ -199,7 +199,8 @@ export class GraphView {
       el.classList.add(kind(node));
       const end = node.type === 'end';
       const title = nodeLabel(node);
-      const body = node.type === 'code' ? node.code : node.prompt;
+      const body =
+        node.type === 'score' ? 'Route by total points' : node.type === 'code' ? node.code : node.prompt;
       const attempts = node.maxAttempts ?? (node.type === 'code' ? 1 : this.flow.settings.defaultMaxAttempts);
       const points = Number(node.score) || 0;
       el.setAttribute('aria-label', [node.type, title, node.outcome, body].filter(Boolean).join(', '));
@@ -208,9 +209,9 @@ export class GraphView {
         ${node.id === this.flow.startId ? `<span class="start-tag">${icon('run')}Start</span>` : ''}
         <div class="node-header">
           ${glyph(node)}
-          <span>${end ? esc(node.outcome || 'Outcome') : node.type}</span>
+          <span>${end ? esc(node.outcome || 'Outcome') : node.type === 'score' ? 'Score gate' : node.type}</span>
           ${usesJudge(node) ? '<small class="judge-tag">Judge</small>' : ''}
-          ${end || node.edges.some(isOtherwise) ? '' : `<span class="attempts" title="Maximum attempts">${icon('retry')}${esc(attempts)}×</span>`}
+          ${end || node.type === 'score' || node.edges.some(isOtherwise) ? '' : `<span class="attempts" title="Maximum attempts">${icon('retry')}${esc(attempts)}×</span>`}
         </div>
         <div class="node-title">${esc(title)}</div>
         ${
@@ -522,7 +523,7 @@ export class GraphView {
       layers.set(id, Math.max(layers.get(id) || 0, depth));
       const n = this.flow.nodes[id];
       for (const e of n.edges || []) if (e.to) queue.push({ id: e.to, depth: depth + 1 });
-      if (n.edges.some(isOtherwise)) continue;
+      if (n.type === 'score' || n.edges.some(isOtherwise)) continue;
       if (n.onExhausted === 'goto') queue.push({ id: n.onExhaustedTarget, depth: depth + 1 });
       if (n.fallback === 'goto') queue.push({ id: n.fallbackTarget, depth: depth + 1 });
     }

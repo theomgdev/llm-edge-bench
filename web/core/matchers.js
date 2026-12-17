@@ -9,6 +9,8 @@
  * the answer and compares them as numbers — and `word` applies word boundaries.
  */
 
+import { scoreRuleError } from './score.js';
+
 /** Strips hidden reasoning blocks such as <think>…</think>. */
 export function stripThinking(text) {
   if (!text) return '';
@@ -305,9 +307,19 @@ export function match(text, cond = {}) {
 }
 
 /** Condition group: { all:[...] }, { any:[...] }, or a plain condition. */
-export function matchGroup(text, cond = {}, original = text, verdict) {
+export function matchGroup(text, cond = {}, original = text, verdict, totals) {
   const all = Array.isArray(cond.all);
   if (!all && !Array.isArray(cond.any)) {
+    if (cond.type === 'score') {
+      const points = totals?.[cond.basis ?? 'current'];
+      const op = cond.op ?? 'gte';
+      const invalid = scoreRuleError(cond);
+      if (invalid || !Number.isFinite(points) || (op !== 'between' && !Object.hasOwn(NUM_OPS, op))) {
+        return { ok: false, error: 'invalid_score', detail: invalid || 'Invalid score comparison or missing total.' };
+      }
+      const pass = op === 'between' ? points >= cond.min && points <= cond.max : NUM_OPS[op](points, cond.value);
+      return { ok: cond.negate ? !pass : pass, detail: `${describeCondition(cond)} · ${points} pts checked` };
+    }
     if (cond.type === 'judge') {
       if (!verdict) return { ok: false, error:'missing_judge', detail:'No judge verdict' };
       const approved = verdict.score >= cond.threshold;
@@ -316,7 +328,7 @@ export function matchGroup(text, cond = {}, original = text, verdict) {
     // Don't lowercase captures, case-sensitive literals or structured data.
     return match(cond.caseSensitive || ['regex', 'json'].includes(cond.type) ? original : text, cond);
   }
-  const parts = (all ? cond.all : cond.any).map(c => matchGroup(text, c, original, verdict));
+  const parts = (all ? cond.all : cond.any).map(c => matchGroup(text, c, original, verdict, totals));
   const error = parts.length ? parts.find(p => p.error)?.error : 'empty group';
   const hit = all ? parts.every(p => p.ok) : parts.some(p => p.ok);
   const ok = !error && (cond.negate ? !hit : hit);
@@ -339,6 +351,12 @@ export function describeCondition(cond = {}) {
   if (Array.isArray(cond.all)) return n + cond.all.map(describeCondition).join(' AND ');
   if (Array.isArray(cond.any)) return n + cond.any.map(describeCondition).join(' OR ');
   switch (cond.type) {
+    case 'score': {
+      const c = cond;
+      const prefix = c.basis === 'entry' ? 'Entry' : 'Total';
+      const op = { eq:'=', ne:'≠', gt:'>', gte:'≥', lt:'<', lte:'≤' }[c.op ?? 'gte'];
+      return `${n}${prefix} ${c.op === 'between' ? `[${c.min}, ${c.max}]` : `${op} ${c.value}`}`;
+    }
     case 'judge': return `Grade ${cond.negate ? '<' : '≥'} ${cond.threshold}`;
     case 'always': return n + 'always';
     case 'contains': return `${n}contains "${cond.value}"`;
@@ -362,6 +380,7 @@ export function describeCondition(cond = {}) {
 
 /** The `fields` list drives the UI: each type renders only what it uses. */
 export const CONDITION_TYPES = [
+  { id: 'score', label: 'Flow score', hint: null, fields: ['op','value','min','max','basis'] },
   { id: 'judge', label: 'LLM approval', hint: null, fields: ['threshold'] },
   { id: 'contains', label: 'Contains', hint: 'The answer includes this text', fields: ['value', 'caseSensitive'] },
   { id: 'word', label: 'Whole word', hint: 'Word-boundary search: "4" will not match "14"', fields: ['value', 'caseSensitive'] },

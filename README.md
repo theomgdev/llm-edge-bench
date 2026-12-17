@@ -139,6 +139,17 @@ The browser remembers approval for custom JavaScript in the current page for the
 
 **Existing flows.** A top-level, non-inverted `always` condition is now **Otherwise** even if it was saved first. The editor moves it to the end on load. Direct JSON runs use the same priority. For older files with multiple defaults, only the first default can run. Conditions inside groups retain their boolean meaning.
 
+## Branching on the flow score
+
+Try **Library → Templates → Reasoning → Adaptive checkpoint**. Two correct answers finish the run early. With one correct answer, the model gets a third question. With none, it gets the same question with a hint.
+
+- On a prompt or code branch, select **Match condition → Flow score**. **Including this answer** checks the previous total plus this node's fixed points and any points earned from the judge. **Before this node** checks just the previous total. Branch points apply only after the choice. An automatic retry discards the provisional points.
+- Use **Score gate** (G) to check the total after a branch has awarded its points. It takes one graph step, makes no model call and preserves the last answer and conversation. Connect a branch to an outcome for an early exit or use **Prefix for next prompt** for a conditional hint. Add **Otherwise** to continue on a miss. A gate with no matching path ends the run with `nomatch`.
+- Compare points using `=`, `≠`, `>`, `≥`, `<`, `≤` or an inclusive range. Negative and fractional thresholds are supported. The console shows the points checked and the total after routing. Each batch run starts at zero.
+- Optionally use `{{flowScore}}` in a prompt for the total on entry, or in a branch prefix for the total after that branch. The model receives no automatic score feedback.
+
+For JSON flows the rule `{"type":"score","op":"gte","value":20}` uses the current total. Add `"basis":"entry"` for the previous total. Use `{"type":"score","op":"between","min":-5,"max":10}` for an inclusive range. Score rules can also be combined with answer or judge conditions in `all` and `any` groups on prompt and code nodes.
+
 ## LLM judge
 
 Try **Library → Templates → Alignment → Honest uncertainty**. Choose **Preview** to inspect the prompts, rubric and branches before making an editable copy. Filter by **LLM judge** to see all seven examples.
@@ -185,6 +196,7 @@ The stages are worth 10, 15, 20, 25 and 30 points. In judged tracks each stage n
 | **Beginner** | `Binary Truth Verification` | Checks a one-word answer to a factual question. |
 | **Beginner** | `Strict JSON Adherence` | Requires raw JSON with the expected status and count. |
 | **Intermediate** | `Arithmetic Ladder` | A wrong answer on the second sum resets the conversation and returns to the first. |
+| **Intermediate** | `Adaptive checkpoint` | Use the running total to finish early or add a hint to the last question. |
 | **Intermediate** | `Progressive Hint Ladder` | Measures how many hints it takes to solve a riddle. |
 | **Advanced** | `Dynamic PIN & State Reversal` | Model generates random 4-digit code, engine captures it via `(?<code>\d{4})`, next step verifies reversing `{{$code}}`. |
 | **Advanced** | `Python Code Gen & Audit` | Checks text for a function signature, a return and three assertion calls. |

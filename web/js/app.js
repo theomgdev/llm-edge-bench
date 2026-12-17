@@ -133,7 +133,7 @@ class App {
     this.graph.reveal(n.id);
   }
   add(type) {
-    const title = { prompt: 'New prompt', code: 'New script', end: 'Outcome' }[type];
+    const title = { prompt: 'New prompt', code: 'New script', score: 'Score gate', end: 'Outcome' }[type];
     this.insert(createNode({ type, title, outcome: type === 'end' ? 'pass' : null }));
   }
   duplicate() {
@@ -152,7 +152,10 @@ class App {
   connect(from, to) {
     const n = this.flow.nodes[from];
     if (this.busy || !n || n.type === 'end') return;
-    const edge = createEdge({ to });
+    const edge = createEdge({
+      to,
+      condition: n.type === 'score' ? { type: 'score', op: 'gte', value: 10 } : undefined,
+    });
     const fallback = n.edges.findIndex(isOtherwise);
     n.edges.splice(fallback < 0 ? n.edges.length : fallback, 0, edge);
     this.changed();
@@ -193,6 +196,7 @@ class App {
       'btnBatchModal',
       'btnFlowSettings',
       'toolAddCode',
+      'toolAddScore',
       'toolAddPrompt',
       'toolAddEnd',
       'toolAutoLayout',
@@ -221,6 +225,7 @@ class App {
     $('toolToggleInspector').onclick = () => this.panel();
     $('toolValidate').onclick = () => audit(this.flow);
     $('toolAddPrompt').onclick = () => this.add('prompt');
+    $('toolAddScore').onclick = () => this.add('score');
     $('toolAddCode').onclick = () => this.add('code');
     $('toolAddEnd').onclick = () => this.add('end');
     $('toolAutoLayout').onclick = () => {
@@ -238,6 +243,7 @@ class App {
     $('btnZoomOut').onclick = () => this.graph.zoom(this.graph.scale / 1.15);
     const keys = {
       p: ['toolAddPrompt', 'Add prompt'],
+      g: ['toolAddScore', 'Add score gate'],
       d: ['toolAddCode', 'Add code'],
       e: ['toolAddEnd', 'Add outcome'],
       f: ['toolFitView', 'Fit graph'],

@@ -1,3 +1,4 @@
+import { scoreShadowed } from './score.js';
 import { describeCondition } from './matchers.js';
 
 // Only a positive, top-level "always" is a default route. Inside a group it is a boolean.
@@ -21,6 +22,7 @@ export function branchLabel(edge, edges) {
 // Each threshold removes one end of the remaining integer grade interval.
 // Other conditions may narrow it further, so show exact ranges only for a pure grade sequence.
 export function branchPlan(edges) {
+  const thresholds = [];
   let low = 0,
     high = 100,
     pure = true,
@@ -49,6 +51,9 @@ export function branchPlan(edges) {
       else high = Math.min(high, c.threshold - 1);
       return entry;
     } else {
+      if (c?.type === 'score' && scoreShadowed(c, thresholds))
+        entry.warning =
+          'An earlier rule already takes these totals. Move this rule up or change its threshold.';
       pure = false;
     }
     if (low > high) entry.warning ||= 'Earlier rules cover every grade.';

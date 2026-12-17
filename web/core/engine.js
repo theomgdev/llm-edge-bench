@@ -13,12 +13,13 @@
  */
 
 import { matchGroup, normalize } from './matchers.js';
+import { addPoints, usesScore } from './score.js';
 import { orderedBranches, branchLabel, branchPlan, isOtherwise } from './routing.js';
 import { judgePoints, usesApproval, judgeMessages, judgeModel, parseVerdict } from './judge.js';
 import { compile, executeCode } from './code.js';
 import { checkLimits, checkCondition, checkNode } from './validation.js';
 
-export const NODE_TYPES = ['prompt', 'code', 'end'];
+export const NODE_TYPES = ['prompt', 'code', 'score', 'end'];
 
 /** Default empty flow. Every setting is driven by the UI. */
 export function createFlow(partial = {}) {
@@ -183,7 +184,7 @@ export function validateFlow(flow) {
       } catch (err) {
         errors.push(`Node "${nodeLabel(n)}" has JavaScript syntax error: ${err.message}`);
       }
-    } else {
+    } else if (n.type !== 'score') {
       if (!String(n.prompt || '').trim()) warnings.push(`Node "${nodeLabel(n)}" has an empty prompt.`);
     }
     const seen = new Set();
@@ -198,7 +199,7 @@ export function validateFlow(flow) {
       if (!warning && seen.has(sig)) warnings.push(`Node "${nodeLabel(n)}" has duplicate conditions.`);
       seen.add(sig);
     }
-    const hasDefault = n.edges?.some(isOtherwise);
+    const hasDefault = n.type === 'score' || n.edges?.some(isOtherwise);
     if (!hasDefault && n.fallback === 'goto' && !Object.hasOwn(flow.nodes,n.fallbackTarget || '')) {
       errors.push(`Node "${nodeLabel(n)}" fallback goto target does not exist.`);
     }
@@ -232,7 +233,7 @@ export function reachable(flow) {
     seen.add(id);
     const n = flow.nodes[id];
     for (const e of n.edges || []) if (e.to) stack.push(e.to);
-    if (n.edges?.some(isOtherwise)) continue;
+    if (n.type === 'score' || n.edges?.some(isOtherwise)) continue;
     if (n.fallback === 'goto' && n.fallbackTarget) stack.push(n.fallbackTarget);
     if (n.onExhausted === 'goto' && n.onExhaustedTarget) stack.push(n.onExhaustedTarget);
   }
@@ -340,11 +341,11 @@ export async function runFlow(flow, client, opts = {}) {
       run.pathNodeIds.push(currentId);
 
       if (node.type === 'end') {
-        run.score += Number(node.score) || 0;
+        run.score = addPoints(run.score, Number(node.score) || 0);
         run.outcome = node.outcome || 'end';
         run.steps.push({
           index: run.steps.length, nodeId: node.id, nodeTitle: nodeLabel(node), type: 'end',
-          outcome: run.outcome, score: Number(node.score) || 0, note: node.prompt || '',
+          outcome: run.outcome, score: Number(node.score) || 0, totalScore: run.score, note: node.prompt || '',
         });
         emit({ type: 'node:end', step: run.steps.at(-1), runId: run.id, nodeId: node.id, outcome: run.outcome, score: Number(node.score) || 0 });
         run.status = 'done';
@@ -362,11 +363,15 @@ export async function runFlow(flow, client, opts = {}) {
         resetNext = false;
       }
 
+      const isGate = node.type === 'score';
       const isCode = node.type === 'code';
       let rawAnswer, userContent, codeError, prior = history;
       let resp = {};
       const stepStart = Date.now();
-      if (isCode) {
+      if (isGate) {
+        rawAnswer = '';
+        userContent = '';
+      } else if (isCode) {
         emit({ type: 'step:code', runId: run.id, nodeId: node.id, attempt, step: run.steps.length });
         userContent = node.code;
         try {
@@ -387,6 +392,7 @@ export async function runFlow(flow, client, opts = {}) {
         // build prompt with live variables
         const liveVars = {
           ...vars,
+          flowScore: String(run.score), $flowScore: String(run.score),
           attempt: String(attempt),
           $attempt: String(attempt),
           budget: String(budget),
@@ -511,16 +517,27 @@ export async function runFlow(flow, client, opts = {}) {
         }
       };
 
+      // A rule can see this answer's points, but never the reward on the branch it selects.
+      const entry = run.score;
+      const nodePoints = Number(node.score) || 0;
+      const earned = () => verdict?.score == null ? 0 : judgePoints(verdict.score, verdict.maxPoints);
+      const currentPoints = () => addPoints(addPoints(entry, earned()), nodePoints);
       // test outgoing edges in order
       let taken = null;
       const tried = [];
       try {
         for (const edge of orderedBranches(node.edges)) {
           const cond = prepCondition(edge.condition, opts.allowExpr, vars);
-          if (usesApproval(cond)) await review();
-          const res = matchGroup(normAnswer, cond, original, verdict);
+          const scoreRule = usesScore(cond);
+          if (usesApproval(cond) || (scoreRule && node.judge?.points > 0)) await review();
+          const compared = scoreRule ? { entry, current: currentPoints() } : undefined;
+          const res = matchGroup(normAnswer, cond, original, verdict, compared);
           if (isOtherwise(edge)) res.detail = node.edges.length === 1 ? 'Every answer' : 'No matching rule';
-          tried.push({ edgeId: edge.id, label: branchLabel(edge, node.edges), ok: res.ok, detail: res.detail });
+          tried.push({
+            edgeId: edge.id, label: branchLabel(edge, node.edges), ok: res.ok, detail: res.detail,
+            ...(compared ? { totals: compared } : {}),
+            ...(cond.type === 'score' && compared ? { checkedScore: compared[cond.basis ?? 'current'] } : {}),
+          });
           if (res.ok) { taken = { edge, res }; break; }
         }
         if (node.judge?.points > 0) await review();
@@ -535,11 +552,12 @@ export async function runFlow(flow, client, opts = {}) {
         index: run.steps.length,
         nodeId: node.id,
         nodeTitle: nodeLabel(node),
-        type: isCode ? 'code' : 'prompt',
+        type: isGate ? 'score' : isCode ? 'code' : 'prompt',
+        scoreBefore: entry, totalScore: entry,
         error: codeError,
         attempt,
         prompt: userContent,
-        answer: rawAnswer,
+        answer: isGate ? undefined : rawAnswer,
         normalized: normAnswer,
         reasoning: resp.reasoning || '',
         latencyMs: answerLatency,
@@ -580,39 +598,55 @@ export async function runFlow(flow, client, opts = {}) {
         vars.judgeReason = verdict.reason;
         // Retries do not accumulate partial credit for the same question.
         if (taken || attempt >= budget || node.fallback !== 'retry') {
-          step.score = verdict.points = judgePoints(verdict.score, verdict.maxPoints);
-          run.score += step.score;
+          step.score = verdict.points = earned();
+          step.totalScore = run.score = addPoints(entry, step.score);
         }
       }
 
-      // Always update lastAnswer so downstream prompts can reference {{lastAnswer}} or {{$lastAnswer}}
-      const ansTrim = rawAnswer.trim();
-      vars.lastAnswer = ansTrim;
-      vars.$lastAnswer = ansTrim;
-      vars.answer = ansTrim;
-      vars.$answer = ansTrim;
-      vars.prevNode = node.id;
-      vars.$prevNode = node.id;
+      // A score gate is transparent to conversation state and captured answers.
+      if (!isGate) {
+        const ansTrim = rawAnswer.trim();
+        vars.lastAnswer = ansTrim;
+        vars.$lastAnswer = ansTrim;
+        vars.answer = ansTrim;
+        vars.$answer = ansTrim;
+        vars.prevNode = node.id;
+        vars.$prevNode = node.id;
+      }
 
       if (taken) {
         const { edge, res } = taken;
         if (res.captures) Object.assign(vars, res.captures);
-        step.nodePoints = Number(node.score) || 0;
+        step.nodePoints = nodePoints;
         step.branchPoints = Number(edge.score) || 0;
-        const fixed = step.nodePoints + step.branchPoints;
-        step.score += fixed;
-        run.score += fixed;
+        step.score = addPoints(addPoints(step.score, nodePoints), step.branchPoints);
+        step.totalScore = run.score = addPoints(currentPoints(), step.branchPoints);
         step.nextNodeId = edge.to;
         step.action = 'edge';
         if (edge.resetAttempts !== false) attempts[currentId] = 0;
         if (edge.resetContext) resetNext = true;
-        if (edge.inject) pendingInject = interpolate(edge.inject, { ...vars, attempt: String(attempt) });
+        if (edge.inject) {
+          const prefix = interpolate(edge.inject, {
+            ...vars, attempt: String(attempt), flowScore: String(run.score), $flowScore: String(run.score),
+          });
+          pendingInject = [pendingInject,prefix].filter(Boolean).join('\n');
+        }
         run.steps.push(step);
         emit({ type: 'step:done', runId: run.id, step, edgeId: edge.id, nextNodeId: edge.to });
         currentId = edge.to;
         continue;
       }
 
+      // No model response to retry at a score gate.
+      if (isGate) {
+        step.action = 'fallback:stop';
+        run.steps.push(step);
+        emit({type:'step:done', runId:run.id, step});
+        run.status = 'done';
+        run.outcome = 'nomatch';
+        run.stopReason = 'No matching score branch at ' + nodeLabel(node);
+        break;
+      }
       // no edge matched
       if (attempt >= budget) {
         step.action = `exhausted:${node.onExhausted}`;

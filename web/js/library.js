@@ -13,9 +13,9 @@ function previewContent(flow) {
   const steps = Object.values(flow.nodes)
     .filter((n) => n.type !== 'end')
     .map((n) => {
-      const body = `<pre>${esc(n.type === 'code' ? n.code : n.prompt)}</pre>
+      const body = `<pre>${esc(n.type === 'score' ? 'Check flow score · no model call' : n.type === 'code' ? n.code : n.prompt)}</pre>
     ${n.judge ? `<b>Rubric</b><p>${esc(n.judge.rubric)}</p>` : ''}
-    ${n.edges.map((e) => `<small>${esc(branchLabel({ condition: e.condition }, n.edges))} → ${esc(flow.nodes[e.to].title)}${e.score ? ' · ' + esc(e.score) + ' pts' : ''}</small>`).join('')}`;
+    ${n.edges.map((e) => `<small>${esc(branchLabel({ condition: e.condition }, n.edges))} → ${esc(flow.nodes[e.to].title)}${e.score ? ' · ' + esc(e.score) + ' pts' : ''}${e.inject ? ' · ' + esc(e.inject) : ''}</small>`).join('')}`;
       if (stages.includes(n))
         return `<details class="stage-preview" ${n === stages[0] ? 'open' : ''}><summary>${esc(n.title)} <span>${n.judge?.points ?? n.edges[0].score} pts</span></summary>${body}</details>`;
       return `<div><strong>${esc(n.title)}${n.judge ? ' · up to ' + esc(n.judge.points) + ' judge pts' : ''}</strong>${body}</div>`;
@@ -184,6 +184,7 @@ export function openLibrary(app) {
         terms.push(
           flow.category,
           flow.level,
+          Object.values(flow.nodes).some((n) => n.type === 'score') ? 'score gate' : '',
           judged ? 'LLM judge' : 'rules',
           short.get(flow.id)?.description,
         );

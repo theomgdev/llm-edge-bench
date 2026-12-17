@@ -62,11 +62,12 @@ export class ConsoleView {
       this.tokens += step.judge.usage?.totalTokens || 0;
     }
     this.tokens += step.usage?.totalTokens || 0;
-    this.score += step.score || 0;
+    this.score = step.totalScore ?? this.score + (step.score || 0);
     this.metrics();
     const card = document.createElement('article');
     card.className = 'step-card';
     const j = step.judge;
+    const checked = [...new Set((step.evaluations || []).map((e) => e.checkedScore).filter(Number.isFinite))];
     const action =
       step.action === 'edge'
         ? '→ ' + step.matchedLabel
@@ -80,8 +81,9 @@ export class ConsoleView {
               'judge:error': 'Judgment unavailable',
             }[step.action];
     card.innerHTML = `<div class="row"><strong>${esc(step.nodeTitle)}</strong>
-      <small>${step.type === 'end' ? esc(step.outcome) : `${step.type} · attempt ${step.attempt} · ${step.latencyMs} ms`} · ${step.score || 0} pts</small></div>
-      <pre>${esc(step.prompt || step.note)}</pre>
+      <small>${step.type === 'end' ? esc(step.outcome) : step.type === 'score' ? 'Score gate' : `${step.type} · attempt ${step.attempt} · ${step.latencyMs} ms`} · ${step.score || 0} pts</small></div>
+      ${step.type === 'score' ? '' : `<pre>${esc(step.prompt || step.note)}</pre>`}
+      ${step.evaluations?.some((e) => e.totals) ? `<p class="score-trace">${checked.length ? 'Checked ' + checked.join(' / ') + ' pts · ' : ''}Flow score ${esc(step.scoreBefore)} → ${esc(step.totalScore)} pts</p>` : ''}
       ${step.answer != null && !step.error ? `<div class="row"><pre>${esc(step.answer || '(empty answer)')}</pre><button class="btn-copy-answer">Copy</button></div>` : ''}
       ${step.error ? `<p class="error">${esc(step.error)}</p>` : ''}
       ${

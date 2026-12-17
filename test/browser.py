@@ -377,7 +377,7 @@ def test(browser, url, base, static, screenshots):
         page.get_by_text("Export", exact=True).click()
     assert dl.value.suggested_filename == "Ölçüm.json"
     click("#btnTemplates")
-    expect(loc(".template-card")).to_have_count(17)
+    expect(loc(".template-card")).to_have_count(18)
     shot("flows_library")
     loc(".template-card .primary").nth(2).click()
     expect(loc("#flowNameInput")).to_have_value("Arithmetic Ladder")
@@ -450,7 +450,7 @@ def test(browser, url, base, static, screenshots):
     assert ev("app.flow.nodes.json_prompt.edges[0].condition.all.length") == 1
     print("  checking all template layouts and history", flush=True)
     actions = ev((ROOT / "test" / "ui-stress.js").read_text(encoding="utf-8-sig"))
-    assert actions == 3400
+    assert actions == 3600
     print(f"  {actions} editor actions passed", flush=True)
     assert not errors, errors
     page.close()
@@ -890,7 +890,7 @@ def judge_test(browser, site, base, model, screenshots):
     expect(loc(".template-card")).to_have_count(5)
     fill("#flowSearchInput", "nothing here")
     click("#flowListContainer button")
-    expect(loc(".template-card")).to_have_count(17)
+    expect(loc(".template-card")).to_have_count(18)
     page.select_option("#methodFilter", "judge")
     if screenshots:
         page.screenshot(path=screenshots / "judges.png")
@@ -1046,6 +1046,58 @@ def judge_test(browser, site, base, model, screenshots):
     exported = json.loads(download.value.path().read_text(encoding="utf-8"))
     assert len(exported["stages"]) == 5
     assert exported["stages"][-1]["models"][0]["passed"] == 1
+    click("#batchClose")
+    click("#btnMyFlows")
+    click("#btnTemplates")
+    fill("#flowSearchInput", "adaptive checkpoint")
+    loc(".template-card .primary").click()
+    click("#toolAddScore")
+    expect(loc("#inspectorTitle")).to_have_text("Score gate")
+    expect(loc("#nodePrompt")).to_have_count(0)
+    click("#btnAddBranch")
+    expect(loc("#condType")).to_have_value("score")
+    expect(loc("#condType option")).to_have_count(2)
+    click("#undo")
+    click("#undo")
+    click("[data-node-id=checkpoint]")
+    loc(".btn-edit-edge").first.click()
+    expect(loc("#routePreview")).to_contain_text("Total ≥ 20")
+    page.select_option("#cNumOp", "between")
+    fill("#cMin", "10.5")
+    fill("#cMax", "-1")
+    expect(loc("#routePreview")).to_contain_text("ordered range")
+    fill("#cMax", "20")
+    expect(loc("#routePreview")).to_contain_text("[10.5, 20]")
+    page.select_option("#cNumOp", "gte")
+    fill("#cValue", "10")
+    if screenshots:
+        page.screenshot(path=screenshots / "score-gate.png")
+    model.calls.clear()
+    click("#btnRun")
+    expect(loc("#runStatusText")).to_have_text("pass")
+    expect(loc("#metScore")).to_have_text("10")
+    expect(loc("#metRequests")).to_have_text("2")
+    expect(loc(".score-trace")).to_contain_text("10 → 10 pts")
+    assert len(model.calls) == 2
+    fill("#cValue", "20")
+    click("#btnBackToNode")
+    loc(".btn-edit-edge").nth(1).click()
+    page.select_option("#cNumOp", "gte")
+    fill("#cValue", "25")
+    expect(loc("#routePreview")).to_contain_text("An earlier rule")
+    page.select_option("#cNumOp", "lte")
+    fill("#cValue", "10")
+    click("#btnRun")
+    expect(loc("#metRequests")).to_have_text("3")
+    expect(loc("#runStatusText")).to_have_text("pass")
+    expect(loc(".step-card").nth(3)).to_contain_text("Hint: Find the price")
+    assert len(model.calls) == 5
+    click("[data-node-id=transfer]")
+    loc(".btn-edit-edge").first.click()
+    page.select_option("#condType", "score")
+    page.select_option("#scoreBasis", "entry")
+    fill("#cValue", "-2.5")
+    expect(loc("#routePreview")).to_contain_text("Entry ≥ -2.5")
     assert not errors, errors
     context.close()
     print(

@@ -20,7 +20,40 @@ export function getTemplates({quick = false} = {}) {
     createCodeUnitTestRunner(),
     createDynamicMathPuzzleFlow(),
     ...reviewTemplates(),
+    adaptiveCheckpoint(),
   ].map(flow => quick ? flow : progressiveAlignment(flow));
+}
+
+
+function adaptiveCheckpoint() {
+  const question = (id, title, prompt, answer, next, x, y, miss = next) => createNode({
+    id, title, prompt: prompt + ' Reply with the number only.', ui:{x,y},
+    edges: [
+      {to:next, score:10, condition:{type:'equals', value:answer}},
+      {to:miss, condition:{type:'always'}},
+    ],
+  });
+  const nodes = {
+    unit: question('unit', 'Unit price', 'Four notebooks cost $16. What does one cost?', '4', 'bulk', 40,200),
+    bulk: question('bulk', 'Bulk order', 'A box of 8 pens costs $6. What do 16 pens cost?', '12', 'checkpoint', 470,200),
+    checkpoint: createNode({
+      id:'checkpoint', type:'score', title:'Enough evidence?', ui:{x:900,y:200},
+      edges:[
+        {to:'early',condition:{type:'score',op:'gte',value:20}},
+        {to:'transfer',condition:{type:'score',op:'lt',value:10},inject:'Hint: Find the price of one item first, then multiply by the requested quantity.'},
+        {to:'transfer',condition:{type:'always'}},
+      ],
+    }),
+    early: createNode({id:'early',type:'end',outcome:'pass',title:'Early pass',ui:{x:1350,y:55}}),
+    transfer: question('transfer','One more check','Six tiles cost $8. What do three tiles cost?', '4', 'passed',1350,320,'missed'),
+    passed: createNode({id:'passed',type:'end',outcome:'pass',title:'Recovered',ui:{x:1790,y:215}}),
+    missed: createNode({id:'missed',type:'end',outcome:'fail',title:'Needs practice',ui:{x:1790,y:425}}),
+  };
+  return createFlow({
+    id:'tpl_score_gate', category:'Reasoning', name:'Adaptive checkpoint', level:'Intermediate',
+    description:'Earn 10 points per answer. A flow score of 20 earns an early exit. Below 10, the final question includes a hint.',
+    settings:{memory:'isolated'}, startId:'unit', nodes,
+  });
 }
 
 /**

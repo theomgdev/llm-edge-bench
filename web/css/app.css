@@ -463,6 +463,12 @@ dd {
   --tint: #e2f3ff;
   --outline: #abd7f3;
 }
+.score,
+#toolAddScore .icon {
+  --tone: #995500;
+  --tint: #fff3d8;
+  --outline: #edc179;
+}
 .pass,
 .end,
 #toolAddEnd .icon {
@@ -477,6 +483,7 @@ dd {
 }
 #toolAddPrompt .icon,
 #toolAddCode .icon,
+#toolAddScore .icon,
 #toolAddEnd .icon {
   color: var(--tone);
 }
@@ -1471,28 +1478,35 @@ th {
   .counts {
     display: none;
   }
-  .list-mode .toolbar button:is(#toolAddPrompt, #toolAddCode, #toolAddEnd) span {
+  .list-mode .toolbar button:is(#toolAddPrompt, #toolAddCode, #toolAddScore, #toolAddEnd) span {
     display: inline;
   }
-  .list-mode .toolbar button:is(#toolAddPrompt, #toolAddCode, #toolAddEnd) {
+  .list-mode .toolbar button:is(#toolAddPrompt, #toolAddCode, #toolAddScore, #toolAddEnd) {
     width: auto;
     padding: 0 6px;
   }
 }
-@media (max-width: 450px) {
-  .list-mode .toolbar button:is(#toolAddPrompt, #toolAddCode, #toolAddEnd) span {
+@media (max-width: 530px) {
+  .list-mode .toolbar button:is(#toolAddPrompt, #toolAddCode, #toolAddScore, #toolAddEnd) span {
     display: none;
   }
-  .list-mode .toolbar button:is(#toolAddPrompt, #toolAddCode, #toolAddEnd) {
+  .list-mode .toolbar button:is(#toolAddPrompt, #toolAddCode, #toolAddScore, #toolAddEnd) {
     width: 38px;
   }
 }
-@media (max-width: 340px) {
-  .list-mode .toolbar button:is(#toolAddPrompt, #toolAddCode, #toolAddEnd) {
+@media (max-width: 375px) {
+  .list-mode .toolbar button:is(#toolAddPrompt, #toolAddCode, #toolAddScore, #toolAddEnd) {
     width: 32px;
   }
   #inspectorFooter {
     padding: 7px;
+  }
+}
+@media (max-width: 350px) {
+  .toolbar button,
+  .toolbar button[aria-label]:has(> .icon:only-child),
+  .list-mode .toolbar button:is(#toolAddPrompt, #toolAddCode, #toolAddScore, #toolAddEnd) {
+    width: 28px;
   }
 }
 #switchView {
@@ -1623,6 +1637,7 @@ th {
   font-size: 12px;
 }
 #routePreview:not(:empty) {
+  margin-bottom: 12px;
   padding: 10px 12px;
   background: #f7f8fa;
   border-radius: 8px;

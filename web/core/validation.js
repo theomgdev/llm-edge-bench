@@ -1,5 +1,6 @@
 import { CONDITION_TYPES, NUMERIC_OPS, NUMERIC_WHICH } from './matchers.js';
 
+import { scoreRuleError } from './score.js';
 import { checkJudge, usesJudge } from './judge.js';
 
 const numeric = (v) =>
@@ -14,7 +15,7 @@ export function checkLimits(settings, errors) {
 }
 
 export function checkNode(n, error) {
-  if (!['prompt', 'code', 'end'].includes(n.type ?? 'prompt')) error('Unknown node type.');
+  if (!['prompt', 'code', 'score', 'end'].includes(n.type ?? 'prompt')) error('Unknown node type.');
   if (n.maxAttempts != null && !positive(n.maxAttempts)) error('Attempts must be a positive integer.');
   if (n.type === 'code' && n.timeoutMs != null && !positive(n.timeoutMs)) error('Invalid timeout.');
   if (n.score != null && !numeric(n.score)) error('Invalid score.');
@@ -22,6 +23,11 @@ export function checkNode(n, error) {
   if (usesJudge(n)) {
     if (n.type === 'end') error('Outcome nodes cannot request a judgment.');
     if (typeof n.judge?.rubric !== 'string' || !n.judge.rubric.trim()) error('Enter a rubric for the LLM judge.');
+  }
+  if (n.type === 'score') {
+    if (usesJudge(n) || Number(n.score)) error('Score gates only route points. Set any bonus on the branch.');
+    if (n.edges?.some(e => !['score','always'].includes(e.condition?.type) || e.condition.all || e.condition.any))
+      error('Choose Flow score or Otherwise on a score gate.');
   }
   if (n.type === 'end' && n.edges?.length) error('Outcome nodes cannot have outgoing branches.');
 }
@@ -62,6 +68,11 @@ export function checkCondition(c, error) {
     } catch (e) {
       error(`Invalid expression: ${e.message}`);
     }
+  }
+  if (c.type === 'score') {
+    if (!NUMERIC_OPS.some(o => o.id === (c.op ?? 'gte'))) error('Unknown comparison.');
+    const problem = scoreRuleError(c);
+    if (problem) error(problem);
   }
   if (c.type === 'numeric') {
     if (!NUMERIC_OPS.some((o) => o.id === (c.op ?? 'eq'))) error('Unknown comparison.');

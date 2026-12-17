@@ -1,4 +1,5 @@
 const paths = {
+  score: 'M4 12h5m0 0c5 0 3-7 8-7h3m-3-3 3 3-3 3M9 12c5 0 3 7 8 7h3m-3-3 3 3-3 3',
   logo: 'M6 4v16 M6 12h5q6 0 6-6V4 M11 12q6 0 6 6v2 M3 4h6 M14 4h6 M14 20h6 M3 20h6',
   library: 'M3 6a2 2 0 012-2h5l2 3h7a2 2 0 012 2v9a2 2 0 01-2 2H5a2 2 0 01-2-2z M3 10h18',
   down: 'M6 9l6 6 6-6',

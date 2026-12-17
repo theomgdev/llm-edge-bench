@@ -1,6 +1,7 @@
 import { CONDITION_TYPES, NUMERIC_OPS, NUMERIC_WHICH, describeCondition } from '../core/matchers.js';
 import { createFlow, nodeLabel, validateFlow } from '../core/engine.js';
 import { checkCondition } from '../core/validation.js';
+import { scoreRuleError } from '../core/score.js';
 import { isOtherwise, orderedBranches, branchLabel, branchPlan } from '../core/routing.js';
 import { judgeModel, judgePoints, usesJudge, judgeNotice, usesApproval } from '../core/judge.js';
 import { executeCode } from '../core/code.js';
@@ -171,6 +172,7 @@ export function settings(app, reset = false) {
 }
 
 function newCondition(type) {
+  if (type === 'score') return { type, op: 'gte', value: 10 };
   if (type === 'judge') return { type, threshold: 80 };
   if (type === 'numeric') return { type, value: 0, op: 'eq', min: 0, max: 10, which: 'any' };
   if (type === 'length') return { type, min: 0 };
@@ -326,6 +328,7 @@ export class InspectorView {
   showNode(id) {
     const n = this.flow.nodes[id],
       end = n.type === 'end',
+      gate = n.type === 'score',
       code = n.type === 'code';
     const start = this.flow.startId === id;
     const hasDefault = n.edges.some(isOtherwise);
@@ -350,25 +353,32 @@ export class InspectorView {
       </div>`;
       })
       .join('');
+    const branches = `<h3>Branches <button id="btnAddBranch">+ Add branch</button></h3>
+        ${hint(n.edges.length === 1 && hasDefault ? 'Continue unconditionally.' : 'First match wins, from the top.' + (hasDefault ? ' Otherwise runs if none match.' : gate ? ' No match ends the run.' : ''))}${branchList}`;
     this.render(
-      end ? 'Outcome' : code ? 'Code node' : 'Prompt node',
+      end ? 'Outcome' : gate ? 'Score gate' : code ? 'Code node' : 'Prompt node',
       `
       ${text('nodeTitle', 'Title', n.title)}
       ${
-        code
-          ? area('nodeCode', 'JavaScript', n.code, 7) +
-            hint('Use vars, history and lastAnswer. Return the result.') +
-            '<button id="btnTestCode">Test code</button><pre id="codeTestResult" role="status"></pre>' +
-            num('nodeTimeoutMs', 'Timeout (ms)', n.timeoutMs, pos)
-          : area('nodePrompt', end ? 'Outcome note' : 'Prompt', n.prompt, 4) +
-            (end ? '' : hint('Insert {{lastAnswer}}, {{attempt}} or a captured variable.'))
+        gate
+          ? hint(
+              'Check the running total without calling a model. Route to an outcome to finish early, or add a hint on a branch.',
+            )
+          : code
+            ? area('nodeCode', 'JavaScript', n.code, 7) +
+              hint('Use vars, history and lastAnswer. Return the result.') +
+              '<button id="btnTestCode">Test code</button><pre id="codeTestResult" role="status"></pre>' +
+              num('nodeTimeoutMs', 'Timeout (ms)', n.timeoutMs, pos)
+            : area('nodePrompt', end ? 'Outcome note' : 'Prompt', n.prompt, 4) +
+              (end ? '' : hint('Insert {{lastAnswer}}, {{attempt}}, {{flowScore}} or a captured variable.'))
       }
-      ${!end && hasDefault ? score('nodeScore', n) : pair(score('nodeScore', n), end ? select('nodeOutcome', 'Verdict', n.outcome, { '': 'End', pass: 'Pass', fail: 'Fail', neutral: 'Neutral' }) : attempts)}
+      ${gate ? '' : !end && hasDefault ? score('nodeScore', n) : pair(score('nodeScore', n), end ? select('nodeOutcome', 'Verdict', n.outcome, { '': 'End', pass: 'Pass', fail: 'Fail', neutral: 'Neutral' }) : attempts)}
       ${
         end
           ? ''
-          : `${hint('Fixed points added whenever a branch is taken.')}<h3>Branches <button id="btnAddBranch">+ Add branch</button></h3>
-        ${hint(n.edges.length === 1 && hasDefault ? 'Continue after every answer.' : 'First match wins, from the top.' + (hasDefault ? ' Otherwise runs if none match.' : ''))}${branchList}
+          : gate
+            ? branches
+            : `${hint('Fixed points added whenever a branch is taken.')}${branches}
         ${this.judgePanel(n)}
         <details><summary>${hasDefault ? 'Context' : 'Retries and context'}</summary>
         ${hasDefault && !code ? attempts + hint('Used by {{budget}} and {{remaining}}. Otherwise skips automatic retries.') : ''}
@@ -393,7 +403,7 @@ export class InspectorView {
       <button id="copyNode">Duplicate</button><button class="danger" id="btnDeleteNode">Delete</button>`,
     );
     const toggle = () => {
-      if (end) return;
+      if (end || gate) return;
       for (const field of ['nodeRetryMemory', 'nodeFallback', 'nodeOnExhausted'])
         if ($(field)) $(field).parentElement.hidden = hasDefault;
       $('nodeFallbackTarget').parentElement.hidden = hasDefault || n.fallback !== 'goto';
@@ -429,7 +439,7 @@ export class InspectorView {
     $('btnDeleteNode').onclick = () => this.app.remove();
     $('copyNode').onclick = () => this.app.duplicate();
     if (end) return;
-    this.bindJudge(n);
+    if (!gate) this.bindJudge(n);
     if (code)
       $('btnTestCode').onclick = async (e) => {
         if (!this.app.trusted()) return;
@@ -454,26 +464,27 @@ export class InspectorView {
           btn.disabled = !!this.app.busy;
         }
       };
-    $('btnResetNodeDefaults').onclick = () => {
-      Object.assign(n, {
-        memory: null,
-        retryMemory: null,
-        maxAttempts: null,
-        historyTurns: null,
-        params: null,
-        trialCounter: null,
-        systemPrompt: null,
-        timeoutMs: 5000,
-        fallback: 'retry',
-        fallbackTarget: null,
-        onExhausted: 'stop',
-        onExhaustedTarget: null,
-        resetContextOnEnter: false,
-      });
-      delete n.normalize;
-      this.app.changed();
-      this.showNode(id);
-    };
+    if (!gate)
+      $('btnResetNodeDefaults').onclick = () => {
+        Object.assign(n, {
+          memory: null,
+          retryMemory: null,
+          maxAttempts: null,
+          historyTurns: null,
+          params: null,
+          trialCounter: null,
+          systemPrompt: null,
+          timeoutMs: 5000,
+          fallback: 'retry',
+          fallbackTarget: null,
+          onExhausted: 'stop',
+          onExhaustedTarget: null,
+          resetContextOnEnter: false,
+        });
+        delete n.normalize;
+        this.app.changed();
+        this.showNode(id);
+      };
     $('btnAddBranch').onclick = () => this.app.connect(id, null);
     for (const el of this.body.querySelectorAll('.btn-edit-edge'))
       el.onclick = () => this.app.graph.selectEdge(n.edges[el.dataset.index].id, id);
@@ -490,7 +501,10 @@ export class InspectorView {
       edge = source.edges.find((e) => e.id === edgeId);
     const c = edge.condition;
     const group = c.all || c.any;
-    const types = choices(CONDITION_TYPES);
+    const gate = source.type === 'score';
+    const types = choices(
+      gate ? CONDITION_TYPES.filter((t) => ['score', 'always'].includes(t.id)) : CONDITION_TYPES,
+    );
     const otherwise = isOtherwise(edge);
     const invertedAlways = c.type === 'always' && c.negate;
     if (!otherwise && source.edges.some(isOtherwise)) delete types.always;
@@ -512,7 +526,8 @@ export class InspectorView {
       ${score('edgeScore', edge)}
       ${hint('Fixed points added only when this branch is taken.')}
       ${area('edgeInject', 'Prefix for next prompt', edge.inject, 2)}
-      ${check('edgeResetAttempts', 'Reset attempts after taking branch', edge.resetAttempts !== false)}
+      ${gate || c.type === 'score' ? hint('Add a hint here. Use {{flowScore}} to include the total after this branch.') : ''}
+      ${gate ? '' : check('edgeResetAttempts', 'Reset attempts after taking branch', edge.resetAttempts !== false)}
       ${check('edgeResetContext', 'Clear conversation history', edge.resetContext)}
       `,
       '<button id="btnBackToNode">← Source node</button><button class="danger" id="btnDeleteEdge">Delete branch</button>',
@@ -551,6 +566,17 @@ export class InspectorView {
         '<button id="applyGroup">Apply rules</button><small id="groupStatus" role="status"></small>';
     else if (c.type === 'judge')
       fields = num('judgeThreshold', 'Grade threshold (0–100)', c.threshold, 'min="0" max="100" required');
+    else if (c.type === 'score')
+      fields =
+        (gate
+          ? ''
+          : select('scoreBasis', 'Check total', c.basis ?? 'current', {
+              current: 'Including this answer',
+              entry: 'Before this node',
+            })) +
+        select('cNumOp', 'Comparison', c.op ?? 'gte', choices(NUMERIC_OPS)) +
+        num('cValue', 'Points', c.value ?? 0, 'step="any" required') +
+        `<div id="between">${pair(num('cMin', 'Min points', c.min, 'step="any" required'), num('cMax', 'Max points', c.max, 'step="any" required'))}</div>`;
     else if (c.type === 'numeric')
       fields =
         select('cNumOp', 'Comparison', c.op, choices(NUMERIC_OPS)) +
@@ -634,7 +660,6 @@ export class InspectorView {
             : 'Routing only · 0 judge pts.';
         preview = `<strong>${esc(range)} → ${esc(this.targets[edge.to] || 'No target')}</strong><small>${esc(award)}</small>`;
       }
-      $('routePreview').innerHTML = preview;
       if ($('between')) {
         $('between').hidden = c.op !== 'between';
         $('cValue').parentElement.hidden = c.op === 'between';
@@ -645,6 +670,20 @@ export class InspectorView {
           $('cMax').value = c.max;
         }
       }
+
+      if (c.type === 'score' && !group) {
+        if (c.op !== 'between' && c.value == null && $('cValue').value !== '')
+          c.value = Number($('cValue').value);
+        const problem = scoreRuleError(c);
+        const timing =
+          gate || c.basis === 'entry' ? 'Points earned so far.' : 'Includes this node and its judge points.';
+        const tip = c.op === 'between' ? ' Both limits count.' : '';
+        if (!warning || problem)
+          preview = problem
+            ? `<small class="error">${esc(problem)}</small>`
+            : `<strong>${esc(describeCondition(c))} → ${esc(this.targets[edge.to] || 'No target')}</strong><small>${timing} Branch points apply afterwards.${tip}</small>`;
+      }
+      $('routePreview').innerHTML = preview;
       if ($('cFlags')) {
         try {
           new RegExp(c.value, c.flags ?? 'i');
@@ -659,6 +698,7 @@ export class InspectorView {
       c,
       {
         condNegate: 'negate',
+        scoreBasis: 'basis',
         judgeThreshold: 'threshold',
         cValue: 'value',
         cNumOp: 'op',
