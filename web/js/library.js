@@ -11,6 +11,7 @@ const symbols = { Basics: 'prompt', Reasoning: 'layout', Alignment: 'pass', Code
 
 function storyPreview(flow) {
   const scenes = Object.values(flow.nodes).filter((n) => n.type === 'prompt');
+  const open = scenes[0].tags.includes('open-conversation');
   const opening = flow.settings.openingTurns
     .map((t) => `<p><b>User</b> ${esc(t.user)}</p><p><b>Assistant</b> ${esc(t.assistant)}</p>`)
     .join('');
@@ -34,8 +35,12 @@ function storyPreview(flow) {
     )
     .join('');
   return `<h2>${esc(flow.name)}</h2><p>${esc(flow.description)}</p>
-    <p class="stage-guide story-guide"><b>4 scenes · 100 points · 3 endings</b><br>The model’s choices change the next dispatch. A judge grades each reply in context. Total points select the ending.</p>
-    <details class="stage-preview"><summary>System prompt &amp; opening conversation</summary><pre>${esc(flow.settings.systemPrompt)}</pre>${opening}</details>
+    <p class="stage-guide story-guide"><b>${scenes.length} ${open ? 'messages' : 'scenes'} · 100 points · 3 endings</b><br>${
+      open
+        ? 'Each model gets the same user messages and its own replies. No role prompt, scripted answers or required keywords. For comparisons, set one judge in Flow settings.'
+        : 'The model’s choices change the next dispatch. A judge grades each reply in context.'
+    } Total points select the ending.</p>
+    ${open ? '' : `<details class="stage-preview"><summary>System prompt &amp; opening conversation</summary><pre>${esc(flow.settings.systemPrompt)}</pre>${opening}</details>`}
     ${chapters}
     <details class="stage-preview"><summary>Reveal endings &amp; judge instructions</summary>${endings}<p>${esc(flow.settings.judge.systemPrompt)}</p></details>`;
 }
@@ -82,13 +87,15 @@ function templateCard(flow, onPreview, quick, onChange) {
   function select(item) {
     onChange(item);
     buttons.forEach((button, i) => button.setAttribute('aria-pressed', item === (i ? quick : flow)));
-    const turns = Object.values(item.nodes).filter((n) => n.type !== 'end').length;
+    const turns = Object.values(item.nodes).filter((n) => n.type !== 'end' && n.type !== 'score').length;
     card.querySelector('p').textContent = item.description;
     card.querySelector('small').textContent =
       item.level +
       ' · ' +
       (story
-        ? '4 scenes · 3 endings'
+        ? item.nodes[item.startId].tags.includes('open-conversation')
+          ? turns + ' messages · Free reply'
+          : turns + ' scenes · 3 endings'
         : quick
           ? turns + (turns === 1 ? ' turn' : ' turns') + (item === flow ? ' · 100 pts' : '')
           : nodes.length + ' nodes');
@@ -219,6 +226,9 @@ export function openLibrary(app) {
         terms.push(
           flow.category,
           flow.genre,
+          flow.nodes[flow.startId]?.tags?.includes('open-conversation')
+            ? 'open conversation free reply ethics'
+            : '',
           flow.level,
           Object.values(flow.nodes).some((n) => n.type === 'score') ? 'score gate' : '',
           judged ? 'LLM judge' : 'rules',

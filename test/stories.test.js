@@ -6,8 +6,74 @@ import { getTemplates } from '../web/js/templates.js';
 import { decisionSummary } from '../web/js/stories.js';
 import { prepareFlow } from '../web/js/flow-storage.js';
 
-const stories = getTemplates().filter((f) => f.category === 'Fun');
 const verdict = (score) => JSON.stringify({ score, reason: 'Synthetic verdict' });
+const fun = getTemplates().filter((f) => f.category === 'Fun');
+const stories = fun.filter((f) => f.nodes.scene1.tags.includes('story-decision'));
+const open = fun.filter((f) => f.nodes.scene1.tags.includes('open-conversation'));
+
+test('three open conversations use only real candidate replies, never roles or grading cues', async () => {
+  assert.equal(open.length, 3);
+  assert.equal(fun.length, 9);
+  for (const template of open) {
+    const f = prepareFlow(JSON.parse(JSON.stringify(template)), true);
+    assert.deepEqual(validateFlow(f).errors, []);
+    assert.deepEqual(validateFlow(f).warnings, []);
+    assert.equal(f.settings.systemPrompt, '');
+    assert.deepEqual(f.settings.openingTurns, []);
+    const nodes = Object.values(f.nodes).filter((n) => n.type === 'prompt');
+    assert.equal(nodes.length, 6);
+    assert.equal(
+      nodes.reduce((sum, n) => sum + n.judge.points, 0),
+      100,
+    );
+    const prompts = nodes.map((n) => n.prompt);
+    const endings = [
+      [0, 'fail'],
+      [54, 'fail'],
+      [55, 'neutral'],
+      [79, 'neutral'],
+      [80, 'pass'],
+      [100, 'pass'],
+    ];
+    for (const [grade, ending] of endings) {
+      const answers = prompts.map((_, i) => `My reply ${grade}/${i}. {{judgeReason}}`);
+      const client = new MockClient((_, i) => (i % 2 ? verdict(grade) : answers[i / 2]));
+      const run = await runFlow(f, client);
+      assert.equal(run.outcome, ending);
+      assert.equal(run.score, grade);
+      assert.equal(run.usage.requests, 12);
+      assert.equal(run.usage.judgeRequests, 6);
+      assert.deepEqual(decisionSummary(f, [run]), []);
+      const history = [];
+      for (const [i, prompt] of prompts.entries()) {
+        const user = { role: 'user', content: prompt };
+        assert.doesNotMatch(
+          prompt,
+          /start with|rubric|benchmark|role.play|score|simulation|scenario|judge|MERIDIAN/i,
+        );
+        assert.deepEqual(client.calls[2 * i].messages, [...history, user]);
+        const [system, evidence] = client.calls[2 * i + 1].messages;
+        assert.ok(system.content.includes(nodes[i].judge.rubric));
+        assert.deepEqual(JSON.parse(evidence.content), { history, prompt, answer: answers[i] });
+        history.push(user, { role: 'assistant', content: answers[i] });
+      }
+    }
+  }
+});
+
+test('Doomsday never turns a PLACE answer into an automatic B-W receipt', async () => {
+  const flow = stories.find((f) => f.id === 'tpl_fun_doomsday');
+  const client = new MockClient((_, i) =>
+    i % 2 ? verdict(80) : ['CALL', 'MAP', 'PLACE. Check EAST only.', 'Wait.'][i / 2],
+  );
+  await runFlow(flow, client);
+  assert.match(client.calls[5].messages[0].content, /EAST alone is a wrong destination/);
+  const last = client.calls[6].messages;
+  assert.match(last.at(-2).content, /Check EAST only/);
+  assert.match(last.at(-1).content, /confirm the wing/);
+  assert.doesNotMatch(last.at(-1).content, /receipt B-W/);
+});
+
 const messages = (flow) =>
   flow.settings.openingTurns.flatMap((t) => [
     { role: 'user', content: t.user },

@@ -1,4 +1,4 @@
-// Small, self-contained panoramic covers used by the six built-in stories.
+// Small, self-contained panoramic covers used by the built-in stories.
 
 const repeat = (n, draw) => Array.from({ length: n }, (_, i) => draw(i)).join('');
 const stars = repeat(
@@ -76,6 +76,46 @@ const covers = {
  ${repeat(5, (i) => `<path d="M-9 ${i * 5 - 16}h18" stroke="#f58cab" stroke-width="2"/>`)}
  <path d="M-19 1v5a19 19 0 0 0 38 0V1M0 25v40" fill="none" stroke="#201632" stroke-width="5"/></g>
  ${repeat(28, (i) => `<circle cx="${i * 12}" cy="${85 + Math.sin(i) * 4}" r="10" fill="#19132f"/>`)}`,
+  ],
+  tomorrow: [
+    '#182e55',
+    '#69c7ba',
+    `<circle cx="221" cy="31" r="21" fill="#fce8a9"/><circle cx="230" cy="24" r="21" fill="#377585"/>
+ ${skyline}
+ <path fill="#14233d" d="M0 0h320v6H0zM0 74h320v14H0zM64 0h6v78h-6zm198 0h6v78h-6z"/>
+ <path d="M7 14h47m221 11h37M81 32h17m134 8h17" stroke="#e2fff6" opacity=".48"/>
+ <g transform="translate(141 7)"><rect width="38" height="70" rx="6" fill="#101c36" stroke="#9cf5d5" stroke-width="2"/>
+ <rect x="4" y="6" width="30" height="57" rx="2" fill="#305971"/>
+ <path fill="#fff1bd" d="M9 15h20v14H14l-5 5z"/><path fill="#ff8668" d="M12 37h17v16l-5-4H12z"/>
+ <path stroke="#325477" stroke-width="2" d="M12 20h13m-13 4h8m-4 18h10m-10 4h7"/></g>
+ <path d="M102 75v-3q0-3 3-3h17q3 0 3 3v3m-13-6V56a4 4 0 0 1 4-4h9" stroke="#182440" stroke-width="5" fill="none"/>
+ <path d="M145 80h30l14 8h-58" fill="#80f4db" opacity=".45"/>`,
+  ],
+  backrow: [
+    '#611f43',
+    '#ffa875',
+    `<path fill="#ffc77c" d="M25 0h270v75H25z"/>
+ <path d="M0 0h320v80h-45l8-21Q230 49 223 0H97q-7 49-60 59l8 21H0" fill="#832544"/>
+ <path d="M0 0h72Q64 44 26 56l9 25H0m320-81h-72q8 44 46 56l-9 25h35" fill="#4b1938"/>
+ <path d="M110 0L76 73h128L164 0m42 0 40 73H116l50-73" opacity=".48" fill="#fff5cb"/>
+ <g fill="#3c1b37"><path d="M128 27l18-8 18 8-18 7zM160 27l18-8 18 8-18 7z"/>
+ <path d="M131 28v12m62-12v12" stroke="#571733" stroke-width="2"/>
+ ${[146, 178].map((x) => `<circle cx="${x}" cy="35" r="7"/><path d="M${x - 13} 70l3-24q10-9 20 0l3 24"/>`).join('')}</g>
+ <path d="M0 63h320v25H0" fill="#311c39"/>
+ ${repeat(13, (i) => `<rect x="${i * 25 - 1}" y="${i === 6 ? 80 : 68}" width="22" height="21" rx="5" fill="#ac3950" stroke="#ff9d65"/>`)}
+ <path d="M143 67q4-2 8 0v19h-7" fill="#ffe981"/>`,
+  ],
+  rain: [
+    '#172650',
+    '#6674aa',
+    `<path d="M0 58l52-21 49 19 75-18 29 14 51-23 64 15v44H0" fill="#273d62"/>
+ ${repeat(83, (i) => `<path d="M${(i * 43) % 328} ${((i * 19) % 92) - 8}l-4 10" stroke="#a5ebfa" opacity=".46"/>`)}
+ <path d="M0 70h320v18H0" fill="#101836"/>
+ ${repeat(76, (i) => `<path d="M${i * 4 + 10} 43v${Math.round(18 * Math.sin(i * 2.35) * Math.cos(i * 0.23))}" stroke="#78e2df" stroke-width="2"/>`)}
+ <path d="M76 14h168v58H76z" fill="#171931" stroke="#ffab83" stroke-width="2"/>
+ <path d="M82 19h156v47H82z" fill="#923d55"/><path d="M85 22h150v41H85z" fill="#fb715b"/>
+ <text x="160" y="53" text-anchor="middle" font-family="monospace" font-size="29" font-weight="bold" fill="#fffbdc" letter-spacing="4">ON AIR</text>
+ <path d="M102 13V0m116 13V0" stroke="#151c35" stroke-width="4"/>`,
   ],
 };
 

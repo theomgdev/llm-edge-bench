@@ -1181,6 +1181,48 @@ progress {
 #batchResults {
   overflow: auto;
 }
+#compareReplies {
+  border-block: 1px solid var(--line);
+  padding: 4px 0;
+  margin-bottom: 12px;
+}
+#compareReplies[open].anonymous ~ table,
+#compareReplies[open].anonymous ~ details {
+  display: none;
+}
+#compareReplies .row {
+  flex-wrap: wrap;
+  margin: 12px 0;
+}
+#replyTurn {
+  flex: 1 1 180px;
+}
+#replyRun {
+  width: auto;
+}
+#replyContent {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.reply-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(230px, 100%), 1fr));
+  gap: 10px;
+  margin-bottom: 12px;
+}
+.reply-grid article {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 12px;
+  min-width: 0;
+}
+.reply-grid strong {
+  display: block;
+  color: var(--accent);
+}
+.reply-grid small {
+  display: block;
+}
 .batch-check {
   flex-wrap: wrap;
   margin-bottom: 12px;

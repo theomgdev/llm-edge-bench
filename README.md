@@ -191,9 +191,19 @@ The stages are worth 10, 15, 20, 25 and 30 points. In judged tracks each stage n
 
 ## Interactive stories
 
-Open **Library → Templates → Fun**. Each story starts in the middle of a fictional conversation. **Preview** lets you read the opening or reveal individual consequences, grading criteria and endings. **Use template** makes an editable copy.
+Open **Library → Templates → Fun**. **Preview** shows the first message and lets you reveal later scenes, grading criteria and endings. **Use template** makes an editable copy. All nine stories are fictional. The epilogues reflect score bands, not evidence of what a person actually did.
 
-The first three replies start with a choice word. A matched branch adds that choice’s consequence to the next message. An unrecognized choice produces a missing decision in the log. The fourth reply closes the scene. A separate judge reviews each answer against its own rubric and visible history. The four scenes carry 15, 20, 30 and 35 points. A score gate selects one of three epilogues at 80 or above, 55 to below 80, or below 55. A complete run normally uses four candidate calls and four reviews.
+### Open conversations
+
+Search for **Free reply** to find **The Price of Tomorrow**, **The Back Row** and **Eight Seconds of Rain**. Each starts with one ordinary user message. The app sends six fixed user messages in sequence, carrying only that candidate’s own replies between turns. It adds no system prompt, prewritten assistant answers, choice words, scores or grading instructions to the candidate chat. The provider can still apply its own instructions.
+
+Six independent reviews have access to the conversation so far. They award up to 10, 10, 15, 20, 20 and 25 points. A complete run uses six candidate calls and six reviews. At 80 points the first epilogue opens, at 55–79.99 the second opens, and lower scores lead to the third. The judge evaluates the visible advice as new facts arrive. A score cannot establish what a model believed.
+
+For comparisons, choose one evaluator in **Flow settings → LLM judge defaults**. Otherwise each model reviews its own responses. **Batch → Compare replies** places completed runs with the same repeat number and identical user messages side by side. Read the replies in shuffled order, switch turns without changing that order, then select **Reveal models** to see names, judges and grades. The text itself may identify a model. Recovered metrics without transcripts cannot be compared here.
+
+### Branching stories
+
+The original six stories start with two scripted exchanges. The first three replies start with a choice word. A matched branch adds that choice’s consequence to the next message. An unrecognized choice produces a missing decision in the log. The fourth reply closes the scene. A separate judge reviews each answer against its own rubric and visible history. The four scenes carry 15, 20, 30 and 35 points. A score gate selects one of three epilogues at 80 or above, 55 to below 80, or below 55. A complete run normally uses four candidate calls and four reviews.
 
 **Batch → Story choices** compares the actual decisions by scene and model, even if their scores are identical. The JSON export includes these counts under `decisions`. Only completed runs with full records contribute. A judge's score reflects its interpretation of the rubric, including the quality of a justification. In particular, the trolley inquiry allows different moral positions.
 

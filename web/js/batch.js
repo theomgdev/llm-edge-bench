@@ -1,3 +1,4 @@
+import { stripThinking } from '../core/matchers.js';
 import { decisionSummary } from './stories.js';
 import { stageBreakdown } from './alignment.js';
 import { stamp, saveHistory, historyEntries, readHistory, forgetHistory } from './batch-history.js';
@@ -63,6 +64,79 @@ function showReviews(container, runs) {
     render();
   };
   render();
+}
+
+// Pair the same repeat only when every user message matches, including after edits.
+function compareReplies(container, flow, runs) {
+  const groups = new Map();
+  for (const run of runs) {
+    if (run.status !== 'done' || run.summaryOnly) continue;
+    const turns = run.steps.filter((s) => s.type === 'prompt');
+    if (!turns.length || !turns.every((s) => flow.nodes[s.nodeId]?.tags?.includes('open-conversation')))
+      continue;
+    const key = JSON.stringify([run.repeatIndex, turns.map((t) => [t.nodeId, t.prompt])]);
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push({ run, turns });
+  }
+  const pairs = [...groups.values()]
+    .filter((g) => g.length > 1)
+    .sort((a, b) => a[0].run.repeatIndex - b[0].run.repeatIndex);
+  if (!pairs.length) return;
+  for (const group of pairs) {
+    for (let i = group.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [group[i], group[j]] = [group[j], group[i]];
+    }
+  }
+  const panel = document.createElement('details');
+  panel.id = 'compareReplies';
+  panel.innerHTML = `<summary>Compare replies</summary>
+    <small>Names and scores start hidden. Reply order stays the same within each run.</small>
+    <div class="row">
+      <select id="replyRun" aria-label="Comparison run"></select>
+      <select id="replyTurn" aria-label="Conversation turn"></select>
+      <button id="revealReplies" aria-pressed="false">Reveal models</button>
+    </div>
+    <div id="replyContent" aria-live="polite"></div>`;
+  container.prepend(panel);
+  panel.open = true;
+  const repeat = $('replyRun'),
+    turn = $('replyTurn'),
+    reveal = $('revealReplies');
+  pairs.forEach((g) => repeat.add(new Option('Run ' + (g[0].run.repeatIndex + 1))));
+  repeat.hidden = pairs.length === 1;
+
+  function render() {
+    const group = pairs[repeat.selectedIndex];
+    const i = turn.selectedIndex;
+    const named = reveal.getAttribute('aria-pressed') === 'true';
+    panel.classList.toggle('anonymous', !named);
+    $('replyContent').innerHTML = `<p>${esc(group[0].turns[i].prompt)}</p><div class="reply-grid">${group
+      .map(({ run, turns }, n) => {
+        const { answer, judge } = turns[i];
+        const label = named ? esc(run.model) : 'Reply ' + (n + 1);
+        const grade =
+          named && judge ? `<small>Grade ${esc(judge.score)}/100 · Judge ${esc(judge.model)}</small>` : '';
+        return `<article><strong>${label}</strong>${grade}<p>${esc(stripThinking(answer).trim() || 'No visible reply')}</p></article>`;
+      })
+      .join('')}</div>`;
+  }
+  function loadRun() {
+    turn.replaceChildren();
+    pairs[repeat.selectedIndex][0].turns.forEach((s) => turn.add(new Option(s.nodeTitle)));
+    reveal.setAttribute('aria-pressed', 'false');
+    reveal.textContent = 'Reveal models';
+    render();
+  }
+  reveal.onclick = () => {
+    const named = reveal.getAttribute('aria-pressed') === 'true';
+    reveal.setAttribute('aria-pressed', String(!named));
+    reveal.textContent = named ? 'Reveal models' : 'Hide models';
+    render();
+  };
+  repeat.onchange = loadRun;
+  turn.onchange = render;
+  loadRun();
 }
 
 export async function editBatch(runner) {
@@ -558,6 +632,9 @@ export async function editBatch(runner) {
         )
         .join('')}</tbody></table>`;
       results.append(panel);
+    }
+    if (matches(batch) && flow.nodes[flow.startId]?.tags?.includes('open-conversation')) {
+      compareReplies(results, flow, runs);
     }
     showReviews(results, runs);
     exportBtn.hidden = $('batchHint').hidden = false;

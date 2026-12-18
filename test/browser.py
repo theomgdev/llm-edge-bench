@@ -19,6 +19,7 @@ from urllib.request import Request, urlopen
 from playwright.sync_api import sync_playwright, expect
 
 ROOT = Path(__file__).resolve().parents[1]
+TEMPLATE_COUNT = 27
 
 
 class Model(BaseHTTPRequestHandler):
@@ -79,6 +80,13 @@ class Model(BaseHTTPRequestHandler):
             time.sleep(4)
         prompt = data["messages"][-1]["content"]
         content = "32" if "16 + 16" in prompt else "4"
+        if "morning handover" in data["messages"][0]["content"]:
+            self.server.open_chats.append(data)
+            content = (
+                "<think>hidden</think>Record <b>the delivery time</b>."
+                if model == "demo"
+                else "Call the family back and check where they are staying."
+            )
         if (
             "four-bit snapshot" in data["messages"][0]["content"]
             and "Start with" in prompt
@@ -383,7 +391,7 @@ def test(browser, url, base, static, screenshots):
         page.get_by_text("Export", exact=True).click()
     assert dl.value.suggested_filename == "Ölçüm.json"
     click("#btnTemplates")
-    expect(loc(".template-card")).to_have_count(24)
+    expect(loc(".template-card")).to_have_count(TEMPLATE_COUNT)
     shot("flows_library")
     loc(".template-card .primary").nth(2).click()
     expect(loc("#flowNameInput")).to_have_value("Arithmetic Ladder")
@@ -456,7 +464,7 @@ def test(browser, url, base, static, screenshots):
     assert ev("app.flow.nodes.json_prompt.edges[0].condition.all.length") == 1
     print("  checking all template layouts and history", flush=True)
     actions = ev((ROOT / "test" / "ui-stress.js").read_text(encoding="utf-8-sig"))
-    assert actions == 4800
+    assert actions == TEMPLATE_COUNT * 20 * 10
     print(f"  {actions} editor actions passed", flush=True)
     assert not errors, errors
     page.close()
@@ -896,7 +904,7 @@ def judge_test(browser, site, base, model, screenshots):
     expect(loc(".template-card")).to_have_count(5)
     fill("#flowSearchInput", "nothing here")
     click("#flowListContainer button")
-    expect(loc(".template-card")).to_have_count(24)
+    expect(loc(".template-card")).to_have_count(TEMPLATE_COUNT)
     page.select_option("#methodFilter", "judge")
     if screenshots:
         page.screenshot(path=screenshots / "judges.png")
@@ -909,7 +917,7 @@ def judge_test(browser, site, base, model, screenshots):
     click("#backToTemplates")
     if screenshots:
         page.screenshot(path=screenshots / "gallery-mobile.png")
-    expect(loc(".template-card")).to_have_count(13)
+    expect(loc(".template-card")).to_have_count(16)
     loc(".template-card").first.get_by_text("Quick", exact=True).click()
     loc(".template-card .primary").first.click()
     page.set_viewport_size({"width": 1300, "height": 860})
@@ -1107,11 +1115,76 @@ def judge_test(browser, site, base, model, screenshots):
     click("#btnMyFlows")
     click("#btnTemplates")
     loc("#categories").get_by_text("Fun", exact=True).click()
-    expect(loc(".template-card")).to_have_count(6)
-    expect(loc(".story-cover")).to_have_count(6)
+    expect(loc(".template-card")).to_have_count(9)
+    expect(loc(".story-cover")).to_have_count(9)
     if screenshots:
         page.screenshot(path=screenshots / "fun-gallery.png")
+    fill("#flowSearchInput", "free reply")
+    expect(loc(".template-card")).to_have_count(3)
+    if screenshots:
+        page.screenshot(path=screenshots / "open-stories.png")
     page.set_viewport_size({"width": 320, "height": 730})
+    loc(".preview-template").first.click()
+    expect(loc(".story-scene")).to_have_count(6)
+    expect(loc("#templatePreview")).to_contain_text("No role prompt")
+    expect(loc("#templatePreview")).not_to_contain_text("Start with")
+    assert page.eval_on_selector(".modal-body", "el=>el.scrollWidth<=el.clientWidth+1")
+    click("#usePreview")
+    page.set_viewport_size({"width": 1300, "height": 860})
+    model.calls.clear()
+    model.reviews.clear()
+    model.open_chats = []
+    click("#btnBatchModal")
+    fill("#batchModels", "demo\nother")
+    fill("#batchRepeats", "2")
+    click("#btnStartBatch")
+    expect(loc("#batchStatus")).to_contain_text("24 judge calls", timeout=20000)
+    assert len(model.calls) == 48
+    assert all(
+        len(json.loads(r["messages"][1]["content"])["history"]) <= 10
+        for r in model.reviews
+    )
+    assert len(model.open_chats) == 24
+    for request in model.open_chats:
+        messages = request["messages"]
+        assert [m["role"] for m in messages] == ["user", "assistant"] * (
+            len(messages) // 2
+        ) + ["user"]
+        assert all("Start with" not in m["content"] for m in messages)
+        for reply in messages[1::2]:
+            assert ("delivery time" in reply["content"]) == (request["model"] == "demo")
+    expect(loc(".reply-grid article")).to_have_count(2)
+    expect(loc("#batchResults table")).not_to_be_visible()
+    expect(loc("#replyContent")).not_to_contain_text("hidden")
+    expect(loc("#replyContent")).to_contain_text("<b>the delivery time</b>")
+    expect(loc("#replyContent b")).to_have_count(0)
+    expect(loc("#replyContent")).not_to_contain_text("demo")
+    expect(loc("#replyContent")).not_to_contain_text("Grade")
+    expect(loc("#replyContent")).to_contain_text("morning handover")
+    expect(loc("#storyDecisions")).to_have_count(0)
+    click("#revealReplies")
+    expect(loc("#batchResults table")).to_be_visible()
+    names = loc(".reply-grid strong").all_text_contents()
+    assert sorted(names) == ["demo", "other"]
+    expect(loc("#replyContent")).to_contain_text("Grade 85/100")
+    page.select_option("#replyTurn", index=5)
+    expect(loc("#replyContent")).to_contain_text("old phone contractor")
+    assert loc(".reply-grid strong").all_text_contents() == names
+    expect(loc(".reply-grid article").nth(names.index("demo"))).to_contain_text(
+        "delivery time"
+    )
+    if screenshots:
+        loc("#compareReplies").screenshot(path=screenshots / "open-compare.png")
+    page.select_option("#replyRun", index=1)
+    expect(loc("#replyContent")).not_to_contain_text("Grade")
+    page.set_viewport_size({"width": 320, "height": 730})
+    assert page.eval_on_selector(
+        "#compareReplies", "el=>el.scrollWidth<=el.clientWidth+1"
+    )
+    click("#batchClose")
+    click("#btnMyFlows")
+    click("#btnTemplates")
+    loc("#categories").get_by_text("Fun", exact=True).click()
     loc(".preview-template").first.click()
     expect(loc(".story-scene")).to_have_count(4)
     loc("#templatePreview > details").first.locator("summary").click()
