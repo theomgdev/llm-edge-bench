@@ -341,7 +341,8 @@ export class InspectorView {
       ${items.map((n, i) => `<button class="jump plain" data-index="${i}">${glyph(n)}<span>${esc(nodeLabel(n))}</span>${n.id === startId ? '<small>Start</small>' : ''}${icon('right')}</button>`).join('') || hint('No nodes yet.')}
       </section>
       <section><h3>Run settings</h3><dl>${summary.map(([k, v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`).join('')}</dl></section>
-      <p class="tip">${icon('prompt')}Select a node or branch to edit its properties.</p>`,
+      <p class="tip">${icon('prompt')}Select a node or branch to edit its properties.</p>
+      <section><h3>Further reading</h3><p><a href="https://theomgdev.github.io/ai-engineering/" target="_blank" rel="noopener noreferrer">Evaluation design by Cahit Karahan</a></p><p><a href="https://theomgdev.github.io/projects/charlie7/" target="_blank" rel="noopener noreferrer">Charlie7 · Fixed vs adaptive scoring</a></p></section>`,
     );
     for (const el of this.body.querySelectorAll('.jump'))
       el.onclick = () => {
